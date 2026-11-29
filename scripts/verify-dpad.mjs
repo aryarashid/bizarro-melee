@@ -60,7 +60,7 @@ async function runUnitTests() {
   assert.equal(ITEM_LIST.length, 24, 'Expected all 24 Bizarro Melee items');
   assert.equal(CRITTER_SUMMONS.length, 8, 'Expected all 8 Critter Capsule summons');
   assert.equal(STAGES.length, 29, 'Expected all 29 Bizarro Melee VS stages');
-  assert.equal(EVENTS.length, 8, 'Expected all 8 Bizarro Event Matches');
+  assert.equal(EVENTS.length, 9, 'Expected all 9 Bizarro Event Matches');
 
   // Verify 100% GLB mesh-name parity for all 24 items & 8 summons in web/assets/models/items.glb
   const itemsGlbBuf = fs.readFileSync(path.join(ROOT, 'web', 'assets', 'models', 'items.glb'));
@@ -146,7 +146,7 @@ async function runUnitTests() {
   }
   const movedPlats = resolveStagePlatforms(STAGES.find((s) => s.id === 'randalls-tax-shelter'), 300);
   assert.ok(movedPlats.some((p) => p.id === 'scandall'), 'Scandall cloud platform resolves');
-  console.log('PASS: All 29 stages (spawns/solid/blastzones/cameraBounds), 8 Event Matches, 24 items + 8 summons (items.glb parity) validated');
+  console.log('PASS: All 29 stages (spawns/solid/blastzones/cameraBounds), 9 Event Matches, 24 items + 8 summons (items.glb parity) validated');
 
   // Melee knockback formula sanity
   const kbLight = computeMeleeKnockback(100, 14, 76, 40, 100);
@@ -196,7 +196,32 @@ async function runUnitTests() {
     if (match.events.some((e) => e.type === 'wavedash')) sawWavedash = true;
   }
   assert.ok(sawWavedash || match.fighters[0].wavedashCount > 0, 'Wavedash should trigger wavedash event/counter');
-  console.log('PASS: Movement & wavedash physics validated');
+
+  // Test Power-Shield counter tracks melee power-shields cleanly
+  const psMatch = createMatch({
+    mode: MODE.VS_STOCK,
+    stageId: 'arguefield',
+    stocks: 4,
+    players: [
+      { port: 0, fighterId: 'faux', paletteIndex: 0, isCpu: false, name: 'P1' },
+      { port: 1, fighterId: 'garth', paletteIndex: 0, isCpu: false, name: 'P2' },
+    ],
+  });
+  psMatch.status = 'playing';
+  psMatch.introTimer = 0;
+  psMatch.fighters[0].x = -24; psMatch.fighters[0].y = 0; psMatch.fighters[0].facing = 1;
+  psMatch.fighters[1].x = 24;  psMatch.fighters[1].y = 0; psMatch.fighters[1].facing = -1;
+  for (let i = 0; i < 16; i++) {
+    const p1 = createEmptyInput();
+    const p2 = createEmptyInput();
+    if (i === 0) { p1.attack = true; p1.attackPressed = true; } // Faux Jab (startup 2)
+    if (i === 1) { p2.shield = true; p2.shieldPressed = true; } // Garth raises shield 1 frame before impact
+    else if (i > 1 && i < 6) { p2.shield = true; }
+    stepMatch(psMatch, [p1, p2]);
+  }
+  assert.ok(psMatch.fighters[1].powerShieldCount >= 1,
+    `Expected Power-Shield counter >= 1 on 1-frame shield parry, got ${psMatch.fighters[1].powerShieldCount}`);
+  console.log('PASS: Movement, wavedash & Power-Shield stat physics validated');
 
   // Full 600-frame CPU vs CPU battle sanity (no NaNs, attacks connect)
   const aiMatch = createMatch({
@@ -1420,13 +1445,13 @@ async function runBrowserProof() {
     await desk.page.screenshot({ path: path.join(OUT_DIR, '08-controller.png') });
     console.log('PASS: Controller Config & Combo Lab renders cleanly');
 
-    // Open Bizarro Events modal and verify all 8 Event Matches
+    // Open Bizarro Events modal and verify all 9 Event Matches
     await desk.frame.evaluate(() => window.__BIZARRO_MELEE__.openScreen('events'));
     await desk.page.waitForTimeout(300);
     const eventCards = await desk.frame.locator('.event-card').count();
-    assert.equal(eventCards, 8, `Expected 8 event cards, found ${eventCards}`);
+    assert.equal(eventCards, 9, `Expected 9 event cards, found ${eventCards}`);
     await desk.page.screenshot({ path: path.join(OUT_DIR, '09-events.png') });
-    console.log('PASS: Bizarro Event Matches renders all 8 challenge scenarios');
+    console.log('PASS: Bizarro Event Matches renders all 9 challenge scenarios');
 
     // Open Stage Select and check all 29 stages
     await desk.frame.evaluate(() => window.__BIZARRO_MELEE__.openScreen('stage'));
@@ -1519,6 +1544,24 @@ async function runBrowserProof() {
       assert.ok(c.overflowPx <= 4, `Event 8 HUD card name truncated: ${JSON.stringify(c)}`);
     }
     console.log(`PASS: Event 8 3P HUD readable (${bossHudCards.map((c) => `${c.text} ${c.cardW}px`).join(' | ')})`);
+
+    // Event 9 (Palace Inspection: P1 vs Sadaam Insane & Atticus Khomeini on Foreclosed Castle)
+    await desk.frame.evaluate(() => window.__BIZARRO_MELEE__.startEvent('ev-palace-inspection'));
+    await desk.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getMatch()?.status === 'playing', null, { timeout: 6000 });
+    const ev9Info = await desk.frame.evaluate(() => {
+      const m = window.__BIZARRO_MELEE__.getMatch();
+      return {
+        stageId: m?.stage?.id,
+        fighters: m?.fighters?.map((f) => f.fighterId) || [],
+        teams: m?.fighters?.map((f) => f.team) || [],
+      };
+    });
+    assert.equal(ev9Info.stageId, 'foreclosed-castle', `Event 9 must load Foreclosed Castle, got ${ev9Info.stageId}`);
+    assert.ok(ev9Info.fighters.includes('sadaam-insane') && ev9Info.fighters.includes('atticus-khomeini'),
+      `Event 9 must pit P1 against Sadaam Insane & Atticus Khomeini, got ${JSON.stringify(ev9Info.fighters)}`);
+    await desk.page.waitForTimeout(400);
+    await desk.page.screenshot({ path: path.join(OUT_DIR, '14-event9-despots.png') });
+    console.log('PASS: Event 9 (Palace Inspection) loads cleanly with Sadaam Insane & Atticus Khomeini');
 
     // 2D fallback HUD clearance check at 1280x720 4P
     await desk.frame.evaluate(() => {
@@ -1670,6 +1713,23 @@ async function runBrowserProof() {
       await land.ctx.close();
       console.log(`PASS: Landscape ${lw}x${lh} 4P HUD (${landCardWidths.join(', ')}px) + Event 8 0px overflow & 0 touch overlap verified`);
     }
+    // B3. Compact landscape 667x375 non-touch (e.g. narrow desktop / controller-only phone): Event 8 Boss HUD 0px name overflow
+    {
+      const landNoTouch = await openFrame({ viewport: { width: 667, height: 375 }, hasTouch: false, isMobile: false });
+      await landNoTouch.frame.evaluate(() => window.__BIZARRO_MELEE__.startEvent('ev-final-audit'));
+      await landNoTouch.page.waitForTimeout(700);
+      const ev8NoTouch = await landNoTouch.frame.evaluate(() =>
+        Array.from(document.querySelectorAll('#hud-fighters .hud-card')).map((c) => {
+          const n = c.querySelector('.hud-card-name');
+          return { text: n?.textContent || '', width: Math.round(c.getBoundingClientRect().width), overflowPx: n ? Math.round(n.scrollWidth - n.clientWidth) : -1 };
+        })
+      );
+      for (const c of ev8NoTouch) {
+        assert.ok(c.overflowPx <= 2, `Landscape 667x375 non-touch Event 8 name overflow: ${JSON.stringify(c)}`);
+      }
+      await landNoTouch.ctx.close();
+      console.log(`PASS: Landscape 667x375 non-touch Event 8 HUD (${ev8NoTouch.map((c) => `${c.text} ${c.width}px`).join(' | ')}) verified`);
+    }
 
     // C. Denied localStorage still plays
     const noStore = await openFrame({}, true, false);
@@ -1713,6 +1773,13 @@ async function runBrowserProof() {
         const inbox = { 0: [], 1: [] };
         window.__emitMockDpad = emit;
         window.__pushMockInbox = (ch, pkt) => inbox[ch].push({ fromUserId: pkt.fromUserId, payload: new Uint8Array(pkt.payload) });
+        window.__pushMockInboxBatch = (batch) => {
+          for (const [ch, list] of Object.entries(batch)) {
+            for (const pkt of list) {
+              inbox[Number(ch)].push({ fromUserId: pkt.fromUserId, payload: new Uint8Array(pkt.payload) });
+            }
+          }
+        };
         window.dpad = {
           version: 2,
           on: (name, fn) => { if (!handlers.has(name)) handlers.set(name, []); handlers.get(name).push(fn); },
@@ -1759,14 +1826,13 @@ async function runBrowserProof() {
     const hostPeer = await openOnlinePeer('host');
     const guestPeer = await openOnlinePeer('guest');
     const pumpP2P = async () => {
-      for (const [role, peer] of [['host', hostPeer], ['guest', guestPeer]]) {
-        for (const ch of [0, 1]) {
-          const pkts = p2pQueues[role][ch].splice(0);
-          for (const pkt of pkts) {
-            await peer.page.evaluate(({ ch, pkt }) => window.__pushMockInbox(ch, pkt), { ch, pkt });
-          }
+      await Promise.all([['host', hostPeer], ['guest', guestPeer]].map(async ([role, peer]) => {
+        const ch0 = p2pQueues[role][0].splice(0);
+        const ch1 = p2pQueues[role][1].splice(0);
+        if (ch0.length || ch1.length) {
+          await peer.page.evaluate((batch) => window.__pushMockInboxBatch(batch), { 0: ch0, 1: ch1 });
         }
-      }
+      }));
     };
     const joinPayload = {
       lobbyId: 'lobby-e2e',
@@ -1802,9 +1868,12 @@ async function runBrowserProof() {
     };
     assert.equal(onlineStart.hostScreen, 'match', 'Host must launch into online match via lobby');
     assert.equal(onlineStart.guestScreen, 'match', 'Guest must automatically poll P2P and launch into online match');
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 60; i++) {
       await pumpP2P();
       await hostPeer.page.waitForTimeout(25);
+      const hf = await hostPeer.page.evaluate(() => window.__BIZARRO_MELEE__.getMatch()?.frame ?? -1);
+      const gf = await guestPeer.page.evaluate(() => window.__BIZARRO_MELEE__.getMatch()?.frame ?? -1);
+      if (hf > onlineStart.hostFrame0 + 12 && gf > onlineStart.guestFrame0 + 12) break;
     }
     const onlineProg = {
       hostFrame: await hostPeer.page.evaluate(() => window.__BIZARRO_MELEE__.getMatch()?.frame ?? -1),
@@ -1817,9 +1886,11 @@ async function runBrowserProof() {
     await guestPeer.page.locator('#btn-hud-pause').click();
     await guestPeer.page.locator('#btn-pause-controller').click();
     const hostBeforeCtrl = await hostPeer.page.evaluate(() => window.__BIZARRO_MELEE__.getMatch()?.frame ?? 0);
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 45; i++) {
       await pumpP2P();
       await hostPeer.page.waitForTimeout(25);
+      const hf = await hostPeer.page.evaluate(() => window.__BIZARRO_MELEE__.getMatch()?.frame ?? 0);
+      if (hf > hostBeforeCtrl + 12) break;
     }
     const hostAfterCtrl = await hostPeer.page.evaluate(() => window.__BIZARRO_MELEE__.getMatch()?.frame ?? 0);
     assert.ok(hostAfterCtrl > hostBeforeCtrl + 10, `Opening Controller Config online must not stall remote peer (${hostBeforeCtrl} -> ${hostAfterCtrl})`);
@@ -1832,9 +1903,11 @@ async function runBrowserProof() {
     const reconnectingLabel = await hostPeer.page.locator('#hud-mode-info').textContent();
     assert.ok(reconnectingLabel && reconnectingLabel.includes('RECONNECTING'), `Expected RECONNECTING pill, got "${reconnectingLabel}"`);
     await hostPeer.page.evaluate(() => window.__emitMockDpad('P2P_PEER_RECONNECTED', { userId: 'user-guest' }));
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 45; i++) {
       await pumpP2P();
       await hostPeer.page.waitForTimeout(25);
+      const lbl = await hostPeer.page.locator('#hud-mode-info').textContent();
+      if (lbl && lbl.includes('ONLINE LOCKSTEP')) break;
     }
     const restoredLabel = await hostPeer.page.locator('#hud-mode-info').textContent();
     assert.ok(restoredLabel && restoredLabel.includes('ONLINE LOCKSTEP'), `HUD mode pill must restore after reconnect, got "${restoredLabel}"`);

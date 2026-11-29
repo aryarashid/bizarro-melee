@@ -1884,6 +1884,9 @@ export class GameRenderer3D {
     const mount = this._bone(this.stageGroup, type, prop.x + Math.sign(prop.x) * rise * 0.53, prop.y + rise, prop.z ?? -220);
     const paint = type === 'Prop_RuinPillar' ? {
       Stone: { ...getSurfaceTextures('stone', T, this), bumpScale: 0.08, color: '#a7a9c7', roughness: 1 },
+    } : type === 'Prop_Fountain' ? {
+      Stone: { ...getSurfaceTextures('stone', T, this), bumpScale: 0.06, color: '#9eb8df', roughness: 0.68 },
+      Crystal: { color: '#78e6ff', emissive: '#38bdf8', emissiveIntensity: 0.34, roughness: 0.22, metalness: 0.14 },
     } : type === 'Prop_CosmicCrystal' ? {
       NeonPink: { emissiveIntensity: 0.44, roughness: 0.40 },
       Crystal: { emissiveIntensity: 0.24, roughness: 0.38 },
@@ -2515,16 +2518,17 @@ export class GameRenderer3D {
         rig.muzzleGrin.visible = false;
       }
       if (style.prop === 'tie') {
-        const tie = this._model('characters', 'Part_Tie');
+        const tieColor = id === 'sadaam-insane' ? pal.accent : '#dc2342';
+        const tie = this._model('characters', 'Part_Tie', { CharRed: tieColor });
         if (tie) {
           tie.position.set(chestRx * 1.13, chestSz * 0.53, 0);
           tie.scale.set(chestRx * 0.73, chestSz * 0.79, breadth * 0.88);
           tie.rotation.z = -0.18;
           torso.add(tie);
         } else {
-          const red = this._mat('#dc2342');
-          this._shape(torso, 'gem', red, chestRx * 1.13, chestSz * 0.91, 0, 2.8, 4.0, breadth * 0.17);
-          this._shape(torso, 'cone', red, chestRx * 1.13, chestSz * 0.51, 0,
+          const tieMat = this._mat(tieColor);
+          this._shape(torso, 'gem', tieMat, chestRx * 1.13, chestSz * 0.91, 0, 2.8, 4.0, breadth * 0.17);
+          this._shape(torso, 'cone', tieMat, chestRx * 1.13, chestSz * 0.51, 0,
             2.6, chestSz * 0.70, breadth * 0.22).rotation.z = Math.PI - 0.18;
         }
       }
@@ -2773,8 +2777,8 @@ export class GameRenderer3D {
         fold.rotation.x = Math.PI / 2; fold.rotation.z = 0.06 - i * 0.05;
       }
       for (const s of [-1, 1]) {
-        const brow = this._shape(head, 'box', this._mat('#e9e4da'), rx * 0.86, ry * 0.20, s * rz * 0.34, rx * 0.10, ry * 0.08, rz * 0.30);
-        brow.rotation.x = s * 0.22;
+        const brow = this._shape(head, 'box', this._mat('#e9e4da'), rx * 0.86, ry * 0.27, s * rz * 0.34, rx * 0.10, ry * 0.08, rz * 0.30);
+        brow.rotation.x = s * 0.20;
       }
     }
     if (id === 'troy') {
@@ -5285,10 +5289,15 @@ export class GameRenderer3D {
         void main() { st = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
       fragmentShader: `varying vec2 st; uniform float cool;
         void main() {
-          vec2 off = (st - vec2(0.5, 0.62)) * vec2(1.75, 1.0);
-          float glow = exp(-dot(off,off) * 36.0);
-          float arc = 0.5 + 0.5 * cos(length(off * vec2(1.0,1.7)) * 96.0);
-          gl_FragColor = vec4(mix(vec3(0.012,0.008,0.032), mix(vec3(0.10,0.065,0.15), vec3(0.06,0.12,0.19), cool), glow) + glow * arc * 0.008, 1.0);
+          vec2 off = (st - vec2(0.5, 0.58)) * vec2(1.55, 1.0);
+          float glow = exp(-dot(off,off) * 14.0);
+          float halo = exp(-dot(off,off) * 4.2);
+          float arc = 0.5 + 0.5 * cos(length(off * vec2(1.0,1.65)) * 72.0);
+          vec3 deep = vec3(0.024, 0.018, 0.068);
+          vec3 mid = mix(vec3(0.11, 0.065, 0.22), vec3(0.055, 0.11, 0.20), cool);
+          vec3 core = mix(vec3(0.24, 0.15, 0.32), vec3(0.12, 0.22, 0.34), cool);
+          vec3 col = mix(deep, mid, halo) + core * glow * 0.65 + halo * arc * 0.016;
+          gl_FragColor = vec4(col, 1.0);
           #include <colorspace_fragment>
         }`,
     });

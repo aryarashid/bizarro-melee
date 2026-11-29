@@ -1,6 +1,6 @@
 /**
  * Bizarro Melee v2 — Main Application Shell, 3D WebGL + 2D Fallback Renderer,
- * 28 Fighters, 29 Stages, 18 Items, 4P FFA/Teams, Break the Targets, Multi-Man Brawl,
+ * 28 Fighters, 29 Stages, 24 Items, 4P FFA/Teams, Break the Targets, Multi-Man Brawl,
  * Home-Run Derby, Classic Arcade, Training Lab, and dpad.games SDK Integration.
  */
 
@@ -992,11 +992,12 @@ function buildMatchHud(match) {
     const sameName = String(f.name || '').trim().toUpperCase() === String(f.def.name || '').trim().toUpperCase();
     const showTeamTag = f.team && f.team !== 'player' && f.team !== 'interns';
     const teamTag = showTeamTag ? (match.fighters.length >= 3 ? `[${f.team[0].toUpperCase()}] ` : `[${f.team.toUpperCase()}] `) : '';
+    const shortTag = f.isCpu ? (f.name === 'Training Bot' ? 'BOT' : `C${f.cpuLevel || 5}`) : `P${f.port + 1}`;
     nameEl.textContent = isIntern
       ? (f.name || f.def.name)
       : showTeamTag
         ? `${teamTag}${f.def.name}`
-        : (sameName || !f.name ? f.def.name : `${f.def.name} (${f.name})`);
+        : (sameName || !f.name ? f.def.name : (match.fighters.length >= 3 ? `${f.def.name} · ${shortTag}` : `${f.def.name} (${f.name})`));
 
     const stocksEl = document.createElement('div');
     stocksEl.className = 'hud-stocks';
@@ -1534,15 +1535,24 @@ function openResults(match, abortReason = null) {
     const titleWrap = document.createElement('div');
     titleWrap.className = 'result-card-title';
     const h3 = document.createElement('h3');
-    const sameName = String(f.name || '').trim().toUpperCase() === String(f.def.name || '').trim().toUpperCase();
-    h3.textContent = (sameName || !f.name) ? f.def.name : `${f.def.name} (${f.name})`;
+    h3.textContent = f.def.name;
     titleWrap.appendChild(h3);
+    const metaRow = document.createElement('div');
+    metaRow.className = 'result-meta-row';
+    const sameName = String(f.name || '').trim().toUpperCase() === String(f.def.name || '').trim().toUpperCase();
+    if (!sameName && f.name) {
+      const rolePill = document.createElement('span');
+      rolePill.className = 'result-port-pill';
+      rolePill.textContent = f.name;
+      metaRow.appendChild(rolePill);
+    }
     if (isCardWinner) {
       const crown = document.createElement('span');
       crown.className = 'result-crown';
       crown.textContent = 'WINNER';
-      titleWrap.appendChild(crown);
+      metaRow.appendChild(crown);
     }
+    if (metaRow.childNodes.length) titleWrap.appendChild(metaRow);
     head.append(pc, titleWrap);
     const clanks = f.clankCount ?? f.clanks ?? app.matchClanks?.[f.port] ?? 0;
     const dl = document.createElement('dl');
@@ -1553,6 +1563,7 @@ function openResults(match, abortReason = null) {
       ['Max Combo', String(f.maxCombo || 0)],
       ['Wavedashes', String(f.wavedashCount || 0)],
       ['L-Cancels', String(f.lCancelCount || 0)],
+      ['P-Shields', String(f.powerShieldCount || 0)],
       ['Clanks', String(clanks)],
     ]) {
       const pair = document.createElement('div');
