@@ -229,7 +229,7 @@ function makeState(match, player, stocks) {
     state: floor ? S.IDLE : S.AIRBORNE, stateFrame: 0, prevState: null,
     animPose: floor ? 'idle' : 'fall', chargeShotLevel: 0, doubleJumping: false, doubleJumpFrame: 0, bufferedAerial: null,
     floating: false, floatFrames: 0, floatUsed: false, inputBuffer: {}, stickHist: [{ x: 0, y: 0 }],
-    startPercent, percent: startPercent, stocks, kos: 0, falls: 0, damageDealt: 0, wavedashCount: 0, lCancelCount: 0, clankCount: 0,
+    startPercent, percent: startPercent, stocks, kos: 0, falls: 0, damageDealt: 0, wavedashCount: 0, lCancelCount: 0, powerShieldCount: 0, clankCount: 0,
     sweetspotKo: false, sweetspotKos: 0, meteorKo: false, meteorKos: 0,
     get sweetspotKoScored() { return this.sweetspotKo || this.meteorKo; },
     set sweetspotKoScored(value) { if (value) this.sweetspotKo = true; },
@@ -2741,10 +2741,12 @@ function strike(match, a, v, m, info) {
   const remaining = info.remaining ?? moveRemaining(a);
   if (!poke && !unblockable && box && shieldHits(box, v)) {
     if (eggParry(v)) {
+      v.powerShieldCount = (v.powerShieldCount || 0) + 1;
       event(match, 'tech', v, { tech: 'PARRY' });
       return false;
     }
     if (powerShield(v)) {
+      v.powerShieldCount = (v.powerShieldCount || 0) + 1;
       event(match, 'powershield', v);
       return false;
     }
@@ -3162,6 +3164,7 @@ function reflectProjectile(match, p, f, contact, power = false) {
   p.hitTargets.clear();
   p.recorded = false;
   p.mult = p.moveKey === M.ITEM_SWING || p.moveKey === M.ITEM_THROW ? 1 : staleMultiplier(f, p.moveKey);
+  if (power) f.powerShieldCount = (f.powerShieldCount || 0) + 1;
   event(match, power ? 'powershield' : 'reflect', f, { style: p.style });
   return true;
 }
@@ -3224,7 +3227,10 @@ function projectileSurvivesContact(match, p, old, a) {
     if (!alive) break;
     if (powerShield(v) && shieldHits(contact, v)) {
       const reflected = reflectProjectile(match, p, v, contact, true);
-      if (!reflected) event(match, 'powershield', v, { style: p.style });
+      if (!reflected) {
+        v.powerShieldCount = (v.powerShieldCount || 0) + 1;
+        event(match, 'powershield', v, { style: p.style });
+      }
       reflectedAway = reflected;
       travel = contact;
       alive = false;

@@ -1,5 +1,5 @@
 /**
- * Bizarro Event Matches — 8 Handcrafted Melee-Inspired Challenge Scenarios.
+ * Bizarro Event Matches — 9 Handcrafted Melee-Inspired Challenge Scenarios.
  */
 
 import { ITEM_FREQUENCY } from './constants.js';
@@ -147,6 +147,25 @@ export const EVENTS = [
       { port: 0, fighterId: 'faux', paletteIndex: 0, isCpu: false, name: 'P1', team: 'red' },
       { port: 1, fighterId: 'master-mitt', paletteIndex: 0, isCpu: true, cpuLevel: 7, name: 'Giant Mitt', team: 'blue' },
       { port: 2, fighterId: 'dadondorf', paletteIndex: 0, isCpu: true, cpuLevel: 6, name: 'Dadondorf', team: 'blue' },
+    ],
+  },
+  {
+    id: 'ev-palace-inspection',
+    num: 9,
+    title: 'Palace Inspection',
+    subtitle: 'Clear Sadaam Insane & Atticus Khomeini 1-on-2 at Foreclosed Castle. Watch for WMDs & cassettes!',
+    difficulty: 'HARD',
+    objective: 'eliminate',
+    stageId: 'foreclosed-castle',
+    stocks: 2,
+    timeSeconds: 210,
+    itemFrequency: ITEM_FREQUENCY.LOW,
+    itemPool: ['plunger_bat', 'alarm_omb', 'cold_pizza', 'critter_capsule'],
+    useCurrentP1: true,
+    players: [
+      { port: 0, fighterId: 'faux', paletteIndex: 0, isCpu: false, name: 'P1', team: 'red' },
+      { port: 1, fighterId: 'sadaam-insane', paletteIndex: 0, isCpu: true, cpuLevel: 6, name: 'Sadaam', team: 'blue' },
+      { port: 2, fighterId: 'atticus-khomeini', paletteIndex: 0, isCpu: true, cpuLevel: 6, name: 'Atticus', team: 'blue' },
     ],
   },
 ];

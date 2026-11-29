@@ -1078,6 +1078,11 @@ export class SoundEngine {
             this._tone(1400, 420, 0.07, 'sawtooth', 0.14);
           } else if (e.style === 'bolt') {
             this._tone(920, 1840, 0.08, 'square', 0.14);
+          } else if (e.style === 'cassette') {
+            // Crisp mechanical cassette eject click + tape reel whir
+            this._noise(0.022, 3600, 1.8, 0.15);
+            this._tone(640, 920, 0.045, 'square', 0.09);
+            this._tone(310, 480, 0.075, 'triangle', 0.11, 0.028);
           } else {
             this._tone(460, 220, 0.09, 'triangle', 0.14);
           }

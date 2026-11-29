@@ -41,7 +41,7 @@ const PORTRAIT_MAP = {
   'shriek':        { sheet: 3, col: 1, row: 2 },
   'master-mitt':   { sheet: 3, col: 2, row: 2 },
 
-  // Sheet 4 (Row 1: Sadaam Insane, Atticus Khomeini). Rendered from the live 3D rigs.
+  // Sheet 4 (Row 1: Sadaam Insane, Atticus Khomeini). Illustrated comic portraits matching sheets 1-3.
   'sadaam-insane':    { sheet: 4, col: 0, row: 0 },
   'atticus-khomeini': { sheet: 4, col: 1, row: 0 },
 };

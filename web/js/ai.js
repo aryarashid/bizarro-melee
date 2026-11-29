@@ -15,9 +15,9 @@ const DIRECT_SIDE = new Set(['wonky-kong', 'flurby', 'shriek']);
 const COMBO_UTHROW = new Set(['faux', 'garth', 'captain-pigeon', 'mewtooth', 'falcont',
   'wonky-kong', 'chikapu', 'spitzu', 'gigglefluff', 'troy', 'mr-beep-blob']);
 const KILL_BTHROW = new Set(['bario', 'dr-bario', 'mess', 'gigglefluff', 'mewtooth', 'velda', 'squeegi']);
-const KILL_FTHROW = new Set(['sourzer', 'wonky-kong', 'shamus', 'screech']);
+const KILL_FTHROW = new Set(['sourzer', 'wonky-kong', 'shamus', 'screech', 'sadaam-insane', 'atticus-khomeini']);
 const TECH_DTHROW = new Set(['shriek', 'dadondorf', 'captain-pigeon', 'dr-bario', 'bario',
-  'squeegi', 'screech', 'slush-shovelers', 'shamus', 'zink', 'tiny-zink', 'troy']);
+  'squeegi', 'screech', 'slush-shovelers', 'shamus', 'zink', 'tiny-zink', 'troy', 'sadaam-insane']);
 const DESIRABLE = new Set(['plunger_bat', 'glow_saber', 'critter_capsule', 'mallet_chaos',
   'paper_fan', 'star_wand', 'freezie_cube', 'mr_saturn_plush']);
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
@@ -550,8 +550,9 @@ function decideCpuInput(match, f, lab) {
     const inland = -f.ledgeSide;
     if (level === 9 && d > 110) {
       const option = (match.frame + f.port) % 3;
-      if (option === 0 && !f.def.canFloat) { input.moveY = -1; return input; }
-      if (option === 1 || (option === 0 && f.def.canFloat)) return tap(input, 'shield');
+      const safeLedgedash = !f.def.canFloat && f.fighterId !== 'mess' && f.def.stats.doubleJumpVel >= 14.5;
+      if (option === 0 && safeLedgedash) { input.moveY = -1; return input; }
+      if (option === 1 || (option === 0 && !safeLedgedash)) return tap(input, 'shield');
     }
     if (d < 83 && Math.abs(dy) < 55 && level >= 5) return tap(input, 'attack');
     if (d < 115 && level >= 3) return tap(input, 'jump', inland);
@@ -565,7 +566,7 @@ function decideCpuInput(match, f, lab) {
   if (level === 9 && f.ledgeDropFrame != null && match.frame - f.ledgeDropFrame < 26 && f.state === S.AIRBORNE) {
     const inland = -f.ledgeSide;
     if (!f.ledgeDoubleJump) return tap(input, 'jump', inland);
-    if (f.y >= f.ledgeY + 5) return tap(input, 'shield', inland * 0.95, -0.52);
+    if (f.y >= f.ledgeY + 12) return tap(input, 'shield', inland * 0.95, -0.52);
     input.moveX = inland;
     return input;
   }
@@ -906,7 +907,7 @@ function fight(input, match, f, target, { terrain, deck, level, offstage, phase,
     if (level >= 7 && f.state === S.SHIELD && !threat && d < 52 && dy > 26 && dy < 105) return tap(input, 'special', 0, 1);
     const fastUSmash = (f.def.moves[M.USMASH]?.startup ?? 12) <= 11;
     if (level === 9 && fastUSmash && f.state === S.SHIELD && !threat && d < 55 && dy >= 0 && dy < 85 &&
-        target.state !== S.SHIELD && target.invulnFrames <= 0) {
+        (target.percent >= 55 || dy > 16) && target.state !== S.SHIELD && target.invulnFrames <= 0) {
       input.cStickY = 1;
       return input;
     }
@@ -925,21 +926,26 @@ function fight(input, match, f, target, { terrain, deck, level, offstage, phase,
   }
   if (threat && f.grounded && f.shieldHp > 14 && (level >= 7 || phase % 5 < level - 2)) {
     const roomBehind = f.x - dir * 85 > deck.x && f.x - dir * 85 < deck.x + deck.w;
-    if (level >= 8 && threat.eta <= MELEE.POWERSHIELD_WINDOW) return tap(input, 'shield');
+    // Lv9 thinks every frame (THINK_FRAMES=1) and powerShield requires shieldAge < 4, so wait for eta <= 3 to nail Power-Shields without getting clipped!
+    if (level === 9 && threat.eta <= MELEE.POWERSHIELD_WINDOW - 1) return tap(input, 'shield');
+    if (level === 8 && threat.eta <= MELEE.POWERSHIELD_WINDOW) return tap(input, 'shield');
     if (level !== 9 && level >= 7 && !threat.projectile && roomBehind && d > stats.grabRange * 0.8 &&
         (threat.eta > MELEE.POWERSHIELD_WINDOW || phase % 3 === 0)) {
       input.lightShield = true;
       input.shieldAnalog = 0.5;
       return tap(input, 'shield');
     }
-    if (level >= 7 && threat.eta <= MELEE.POWERSHIELD_WINDOW) return tap(input, 'shield');
+    if (level === 7 && threat.eta <= MELEE.POWERSHIELD_WINDOW) return tap(input, 'shield');
     const reflector = [M.DOWN_B, M.NEUTRAL_B, M.SIDE_B].find((key) =>
       ['reflector', 'cape'].includes(f.def.moves[key]?.kind));
     const counter = [M.DOWN_B, M.NEUTRAL_B].find((key) => f.def.moves[key]?.kind === 'counter');
-    if (level >= 7 && threat.projectile && reflector && (level === 9 || phase % 2 === 0)) return tap(input, 'special',
+    if (level >= 7 && threat.projectile && reflector && threat.eta <= 6 && (level === 9 || phase % 2 === 0)) return tap(input, 'special',
       reflector === M.SIDE_B ? sign(threat.x - f.x) : 0, reflector === M.DOWN_B ? -1 : 0);
-    if (level >= 8 && !threat.projectile && counter && d < 90 && phase % 3 === 0) return tap(input, 'special', 0, counter === M.DOWN_B ? -1 : 0);
-    if (level < 7 || (level >= 8 && threat.eta <= (level === 9 ? 7 : 5))) return tap(input, 'shield');
+    if (level >= 8 && !threat.projectile && counter && threat.eta <= 5 && d < 90 && phase % 3 === 0) return tap(input, 'special', 0, counter === M.DOWN_B ? -1 : 0);
+    if (level >= 7 && !threat.projectile && f.def.moves[M.DOWN_B]?.stoneArmor && threat.eta <= 5 && d < 78 && phase % 5 === 0) {
+      return tap(input, 'special', 0, -1);
+    }
+    if (level < 7 || (level === 8 && threat.eta <= 5)) return tap(input, 'shield');
     // Wait for the next tick rather than starting a committed attack or shielding too early.
     return input;
   }
