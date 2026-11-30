@@ -869,7 +869,8 @@ function fight(input, match, f, target, { terrain, deck, level, offstage, phase,
         f.moveFrame >= f.moveData.startup + f.moveData.active - 1) return tap(input, 'attack');
     if (f.charging) input.special = d > 150 && !danger(match, f, level);
     if (f.floating) input.jump = level >= 5 && dy > -55;
-    if (level >= 6 && f.moveData?.jumpCancel && (f.moveRecorded || f.moveFrame >= 3)) {
+    if (level >= 6 && f.moveData?.jumpCancel && (f.moveRecorded || f.moveFrame >= 3) &&
+        !(f.moveData.kind === 'reflector' && danger(match, f, level)?.projectile)) {
       // Only wavedash out of shine when safely spaced; at point-blank, jump straight into aerial follow-up!
       const canWaveshine = level >= 7 && f.grounded && d > 44 && f.x + dir * 75 > deck.x && f.x + dir * 75 < deck.x + deck.w;
       f.cpuWavedash = canWaveshine && (level === 9 ? phase % 3 !== 0 : phase % 2 === 0);
@@ -939,10 +940,22 @@ function fight(input, match, f, target, { terrain, deck, level, offstage, phase,
     const reflector = [M.DOWN_B, M.NEUTRAL_B, M.SIDE_B].find((key) =>
       ['reflector', 'cape'].includes(f.def.moves[key]?.kind));
     const counter = [M.DOWN_B, M.NEUTRAL_B].find((key) => f.def.moves[key]?.kind === 'counter');
-    if (level >= 7 && threat.projectile && reflector && threat.eta <= 6 && (level === 9 || phase % 2 === 0)) return tap(input, 'special',
-      reflector === M.SIDE_B ? sign(threat.x - f.x) : 0, reflector === M.DOWN_B ? -1 : 0);
-    if (level >= 8 && !threat.projectile && counter && threat.eta <= 5 && d < 90 && phase % 3 === 0) return tap(input, 'special', 0, counter === M.DOWN_B ? -1 : 0);
-    if (level >= 7 && !threat.projectile && f.def.moves[M.DOWN_B]?.stoneArmor && threat.eta <= 5 && d < 78 && phase % 5 === 0) {
+    const stoneMove = f.def.moves[M.DOWN_B]?.stoneArmor ? f.def.moves[M.DOWN_B] : null;
+    // Only commit to a defensive special when its active frames actually cover impact; otherwise hold for Power-Shield/shield.
+    const coversImpact = (move, eta, tailMargin = 0) => {
+      if (!move) return false;
+      return Math.floor(eta) >= move.startup && Math.ceil(eta) + tailMargin < move.startup + move.active;
+    };
+    if (level >= 7 && threat.projectile && reflector && coversImpact(f.def.moves[reflector], threat.eta, 2) &&
+        (level === 9 || phase % 2 === 0)) {
+      return tap(input, 'special', reflector === M.SIDE_B ? sign(threat.x - f.x) : 0, reflector === M.DOWN_B ? -1 : 0);
+    }
+    if (level >= 8 && !threat.projectile && counter && coversImpact(f.def.moves[counter], threat.eta) &&
+        d < 90 && phase % 3 === 0) {
+      return tap(input, 'special', 0, counter === M.DOWN_B ? -1 : 0);
+    }
+    if (level >= 7 && !threat.projectile && stoneMove && coversImpact(stoneMove, threat.eta) &&
+        d < 78 && phase % 5 === 0) {
       return tap(input, 'special', 0, -1);
     }
     if (level < 7 || (level === 8 && threat.eta <= 5)) return tap(input, 'shield');
