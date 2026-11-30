@@ -221,7 +221,73 @@ async function runUnitTests() {
   }
   assert.ok(psMatch.fighters[1].powerShieldCount >= 1,
     `Expected Power-Shield counter >= 1 on 1-frame shield parry, got ${psMatch.fighters[1].powerShieldCount}`);
-  console.log('PASS: Movement, wavedash & Power-Shield stat physics validated');
+
+  // Regression: defensive specials (Stone Armor, Counter, Cape/Reflector) must account for startup & active window before committing
+  for (const [label, fid, eta, frameStart, expectCounter] of [
+    ['Atticus Stone ETA 5 phase 65', 'atticus-khomeini', 5, 3, false],
+    ['Troy 6f Counter ETA 4', 'troy', 4, 4, false],
+    ['Garth 5f Counter ETA 4', 'garth', 4, 4, false],
+    ['Garth 5f Counter ETA 5', 'garth', 5, 4, true],
+  ]) {
+    const dm = createMatch({
+      mode: MODE.VS_STOCK, stageId: 'arguefield', stocks: 3, seed: 1,
+      players: [
+        { port: 0, fighterId: 'faux', paletteIndex: 0, isCpu: false, name: 'P1' },
+        { port: 1, fighterId: fid, paletteIndex: 0, isCpu: true, cpuLevel: 9, name: 'CPU' },
+      ],
+    });
+    dm.status = 'playing'; dm.introTimer = 0; dm.frame = frameStart;
+    const faux = dm.fighters[0], cpu = dm.fighters[1];
+    faux.x = -25; faux.y = 0; faux.facing = 1;
+    cpu.x = 25; cpu.y = 0; cpu.facing = -1;
+    const fsmash = faux.def.moves[MOVE.FSMASH];
+    faux.state = STATE.ATTACK; faux.moveKey = MOVE.FSMASH; faux.moveData = fsmash;
+    faux.moveFrame = fsmash.startup - eta;
+    let countered = false;
+    for (let i = 0; i < 10; i++) {
+      stepMatch(dm, [createEmptyInput(), computeCpuInput(dm, cpu)]);
+      if (dm.events.some((e) => e.type === 'counter')) countered = true;
+    }
+    assert.equal(cpu.percent, 0, `${label}: CPU must not eat damage in unarmored/inactive startup (got ${cpu.percent}%)`);
+    if (expectCounter) {
+      assert.ok(countered, `${label}: CPU should counter when ETA covers startup`);
+    } else {
+      assert.ok(cpu.powerShieldCount >= 1, `${label}: CPU should shield/Power-Shield when special startup exceeds ETA`);
+    }
+  }
+  for (const [label, fid, lvl, eta, expectReflect] of [
+    ['Dr. Bario 8f Cape ETA 5', 'dr-bario', 9, 5.0, false],
+    ['Dr. Bario 8f Cape ETA 8', 'dr-bario', 7, 8.0, true],
+    ['Faux 5f Shine ETA 4.4', 'faux', 9, 4.4, false],
+  ]) {
+    const pm = createMatch({
+      mode: MODE.VS_STOCK, stageId: 'arguefield', stocks: 3, seed: 1,
+      players: [
+        { port: 0, fighterId: 'dr-bario', paletteIndex: 0, isCpu: false, name: 'P1' },
+        { port: 1, fighterId: fid, paletteIndex: 1, isCpu: true, cpuLevel: lvl, name: 'CPU' },
+      ],
+    });
+    pm.status = 'playing'; pm.introTimer = 0; pm.frame = 0;
+    const a = pm.fighters[0], b = pm.fighters[1];
+    a.x = -360; a.y = 0; a.facing = 1;
+    b.x = 40; b.y = 0; b.facing = -1;
+    const reach = b.def.stats.shieldRadius + 8;
+    const vx = 12;
+    pm.projectiles.push({
+      ownerPort: 0, port: 0, x: b.x - (reach + eta * vx), y: b.y + 34, vx, vy: 0, r: 8,
+      damage: 9, bkb: 20, kbg: 50, angle: 45, life: 60, age: 0, style: 'pill',
+      moveKey: MOVE.NEUTRAL_B, moveData: a.def.moves[MOVE.NEUTRAL_B], hitTargets: new Set(),
+      reflections: 0, varied: 1, mult: 1, facing: 1,
+    });
+    let reflected = false;
+    for (let i = 0; i < 14; i++) {
+      stepMatch(pm, [createEmptyInput(), computeCpuInput(pm, b)]);
+      if (pm.events.some((e) => e.type === 'reflect')) reflected = true;
+    }
+    assert.equal(b.percent, 0, `${label}: CPU must take 0% damage vs incoming projectile (got ${b.percent}%)`);
+    if (expectReflect) assert.ok(reflected, `${label}: CPU should reflect projectile when ETA covers cape startup`);
+  }
+  console.log('PASS: Movement, wavedash, Power-Shield stat & AI defensive-startup physics validated');
 
   // Full 600-frame CPU vs CPU battle sanity (no NaNs, attacks connect)
   const aiMatch = createMatch({
