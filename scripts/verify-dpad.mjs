@@ -1278,6 +1278,309 @@ async function runUnitTests() {
     assert.ok(rejoined, `Lv9 ${def.id} failed to rejoin upper-right terrace from Lowrule Temple cave within 8s`);
   }
   console.log(`PASS: Home-Run Derby, Master Mitt (380 HP, Phase 2, ${seenTells.size} tells), AI Ladder & 28/28 Lowrule cave validated`);
+
+  await runKeyboardCueUnitTests();
+}
+
+async function runKeyboardCueUnitTests() {
+  const { buildKeyboardCue, formatKeyCode, KeyboardCueTracker, KB_CUE_MIN_PLAYING_FRAMES, KB_CUE_MAX_PLAYING_FRAMES } =
+    await import('../web/js/kb-cue.js');
+  const { defaultConfig, InputManager } = await import('../web/js/input.js');
+  const defs = defaultConfig();
+
+  // Key formatting
+  assert.equal(formatKeyCode('KeyZ'), 'Z');
+  assert.equal(formatKeyCode('Digit1'), '1');
+  assert.equal(formatKeyCode('ShiftLeft'), 'Shift');
+  assert.equal(formatKeyCode('Space'), 'Space');
+  assert.equal(formatKeyCode('Numpad3'), 'Num 3');
+  assert.equal(formatKeyCode('Semicolon'), ';');
+
+  // Default bindings, tapJump on
+  const def = buildKeyboardCue(defs, defs);
+  assert.equal(def.custom, false);
+  assert.equal(def.text, 'KEYS  Move WASD / Arrows · Jump W / Space · Attack J · Special K · Shield L · Pause Esc');
+
+  // Default bindings, tapJump off: W no longer jumps, so only the dedicated key is shown
+  const noTap = buildKeyboardCue({ ...defs, tapJump: false }, defs);
+  assert.equal(noTap.custom, false);
+  assert.equal(noTap.text, 'KEYS  Move WASD / Arrows · Jump Space · Attack J · Special K · Shield L · Pause Esc');
+
+  // Remapped bindings flow through the real InputManager.setConfig validation path
+  const im = new InputManager({ rootEl: null });
+  im.setConfig({ keyBinds: { attack: ['KeyZ'], special: ['KeyX'], jump: ['KeyC'], shield: ['ShiftLeft'] } });
+  const remap = buildKeyboardCue(im.getConfig(), defs);
+  assert.equal(remap.custom, true);
+  assert.equal(remap.text, 'CUSTOM KEYS  Move WASD / Arrows · Jump W / C · Attack Z · Special X · Shield Shift · Pause Esc');
+  im.setConfig({ tapJump: false });
+  assert.equal(buildKeyboardCue(im.getConfig(), defs).items.find((i) => i.action === 'jump').keys.join(' / '), 'C');
+  // Jump bound only to W with tapJump off has no working key: never claim W jumps
+  im.setConfig({ keyBinds: { jump: ['KeyW'] } });
+  assert.deepEqual(buildKeyboardCue(im.getConfig(), defs).items.find((i) => i.action === 'jump').keys, ['Unbound']);
+  // A non-core remap (taunt) keeps the default label
+  assert.equal(buildKeyboardCue({ ...defs, keyBinds: { ...defs.keyBinds, taunt: ['KeyY'] } }, defs).custom, false);
+
+  // Tracker: shows in intro, dwell freezes while paused, dismiss after 2s floor once moved + acted
+  const mk = () => ({ status: 'intro' });
+  const kb = (match, extra = {}) => ({ match, screen: 'match', inputMode: 'keyboard', touchUi: false, ...extra });
+  let t = new KeyboardCueTracker();
+  let m = mk();
+  assert.equal(t.update(kb(m)), false, 'Unarmed tracker never shows');
+  assert.equal(t.arm(m), true);
+  assert.equal(t.update(kb(m, { advance: true })), true, 'Visible during intro');
+  m.status = 'playing';
+  for (let i = 0; i < 50; i++) t.update(kb(m, { advance: true }));
+  m.status = 'paused';
+  for (let i = 0; i < 500; i++) assert.equal(t.update({ ...kb(m), screen: 'pause', advance: false }), false, 'Hidden while paused');
+  assert.equal(t.playingFrames, 50, 'Dwell timer frozen while paused');
+  m.status = 'playing';
+  assert.equal(t.update(kb(m)), true, 'Reappears on resume');
+  t.update(kb(m, { advance: true, p1Input: { moveX: 1 } }));
+  t.update(kb(m, { advance: true, p1Input: { attackPressed: true } }));
+  assert.equal(t.visible, true, 'Holds through the 2s floor even after move + action');
+  let n = t.playingFrames;
+  while (t.update(kb(m, { advance: true }))) n++;
+  assert.equal(t.playingFrames, KB_CUE_MIN_PLAYING_FRAMES, 'Dismissed at the 2s floor after move + action');
+  // Once per session
+  const m2 = mk();
+  assert.equal(t.arm(m2), false, 'Second Quick Fight in the session does not re-arm');
+  assert.equal(t.update(kb(m2, { advance: true })), false);
+
+  // Idle player: max dwell
+  t = new KeyboardCueTracker();
+  m = mk(); t.arm(m); m.status = 'playing';
+  let frames = 0;
+  while (t.update(kb(m, { advance: true }))) frames++;
+  assert.equal(t.playingFrames, KB_CUE_MAX_PLAYING_FRAMES, 'Idle cue dismisses after 6s of play');
+
+  // Touch UI and gamepad suppress without consuming the session slot or the dwell timer
+  for (const bad of [{ touchUi: true }, { inputMode: 'touch' }, { inputMode: 'gamepad' }]) {
+    t = new KeyboardCueTracker(); m = mk(); t.arm(m); m.status = 'playing';
+    for (let i = 0; i < 30; i++) assert.equal(t.update(kb(m, { ...bad, advance: true })), false, `Suppressed for ${JSON.stringify(bad)}`);
+    assert.equal(t.shownThisSession, false, 'Suppressed cue does not consume the session slot');
+    assert.equal(t.playingFrames, 0, 'Dwell does not run while suppressed');
+    // A physical key on a touch laptop (or a keyboard after a pad) then shows it
+    assert.equal(t.update(kb(m)), true, 'Shows once the player switches to the keyboard');
+    // ...and switching away after it was seen ends it for the match
+    assert.equal(t.update(kb(m, bad)), false);
+    assert.equal(t.update(kb(m)), false, 'Stays dismissed after switching back');
+  }
+  // Mid-cue hot-plug
+  t = new KeyboardCueTracker(); m = mk(); t.arm(m);
+  assert.equal(t.update(kb(m)), true);
+  assert.equal(t.update(kb(m, { inputMode: 'gamepad' })), false, 'Gamepad hot-plug hides the cue');
+  assert.equal(t.done, true, 'Hot-plug ends the cue for the match');
+  // Leaving the match or a different match dismisses
+  t = new KeyboardCueTracker(); m = mk(); t.arm(m);
+  assert.equal(t.update(kb(mk())), false, 'A match that was not armed never shows');
+  t = new KeyboardCueTracker(); m = mk(); t.arm(m);
+  t.update({ ...kb(m), screen: 'results' });
+  assert.equal(t.update(kb(m)), false, 'Leaving the match dismisses');
+  console.log('PASS: Keyboard cue formatting, defaults, remaps, tapJump, dwell/pause, touch & gamepad suppression');
+}
+
+// Headless Chromium proof for the first Quick Fight keyboard controls cue.
+async function runKeyboardCueBrowserChecks(openFrame) {
+  const seedController = (cfg) => ({
+    fn: (c) => { try { localStorage.setItem('bizarro-melee:v1:save:controller', c); } catch {} },
+    arg: JSON.stringify(cfg),
+  });
+  const cueState = (frame) => frame.evaluate(() => {
+    const el = document.getElementById('hud-kb-cue');
+    const cs = getComputedStyle(el);
+    return {
+      hidden: el.hidden,
+      text: [...el.children].map((c) => c.textContent.trim()).join(' '),
+      custom: el.dataset.custom,
+      pointerEvents: cs.pointerEvents,
+      focusInside: el.contains(document.activeElement),
+      focusables: el.querySelectorAll('button, a, input, select, [tabindex]').length,
+      touch: document.body.dataset.touch,
+      screen: window.__BIZARRO_MELEE__.getState().screen,
+      status: window.__BIZARRO_MELEE__.getMatch()?.status || '',
+      tracker: window.__BIZARRO_MELEE__.getKeyboardCue(),
+    };
+  });
+  const clickQuickFight = (frame) => frame.locator('#btn-quick-fight').click();
+  const waitStatus = (frame, s) => frame.waitForFunction((st) => window.__BIZARRO_MELEE__.getMatch()?.status === st, s, { timeout: 8000 });
+  const cueOverlaps = (frame) => frame.evaluate(() => {
+    const r = document.getElementById('hud-kb-cue').getBoundingClientRect();
+    const hit = [];
+    for (const sel of ['.hud-top', '#hud-fighters', '#hud-banner', '#hud-vs-splash', '#hud-tech-feed']) {
+      const el = document.querySelector(sel);
+      if (!el || el.hidden) continue;
+      const o = el.getBoundingClientRect();
+      if (o.width && o.height && r.left < o.right && r.right > o.left && r.top < o.bottom && r.bottom > o.top) hit.push(sel);
+    }
+    return { hit, h: Math.round(r.height), w: Math.round(r.width), vw: innerWidth };
+  });
+  const DEFAULT_TEXT = 'KEYS Move WASD / Arrows Jump W / Space Attack J Special K Shield L Pause Esc';
+
+  // 1. Clean desktop guest: visible in intro, no focus/pointer capture, no overlap, keys reach the fighter,
+  //    dwell frozen while paused, dismissed after move + action, once per session.
+  {
+    const s = await openFrame();
+    await clickQuickFight(s.frame);
+    let st = await cueState(s.frame);
+    assert.equal(st.status, 'intro', 'Quick Fight should start in intro');
+    assert.equal(st.hidden, false, 'Cue must show during VS/READY/GO intro');
+    assert.equal(st.text, DEFAULT_TEXT);
+    assert.equal(st.custom, '0');
+    assert.equal(st.pointerEvents, 'none');
+    assert.equal(st.focusInside, false);
+    assert.equal(st.focusables, 0);
+    const overlaps = await cueOverlaps(s.frame);
+    assert.deepEqual(overlaps.hit, [], `Cue overlaps HUD: ${overlaps.hit.join(', ')}`);
+    assert.ok(overlaps.h <= 40 && overlaps.w <= overlaps.vw, `Cue must stay a single compact row (${overlaps.w}x${overlaps.h})`);
+    await s.page.screenshot({ path: path.join(OUT_DIR, '15-kb-cue-intro.png') });
+
+    await waitStatus(s.frame, 'playing');
+    // Pause freezes the dwell timer and hides the cue
+    await s.page.keyboard.press('Escape');
+    await s.page.waitForTimeout(150);
+    const paused1 = await cueState(s.frame);
+    assert.equal(paused1.screen, 'pause');
+    assert.equal(paused1.hidden, true, 'Cue hidden while paused');
+    await s.page.waitForTimeout(700);
+    const paused2 = await cueState(s.frame);
+    assert.equal(paused2.tracker.playingFrames, paused1.tracker.playingFrames, 'Dwell timer frozen while paused');
+    await s.frame.locator('#btn-pause-resume').click();
+    await s.page.waitForTimeout(100);
+    assert.equal((await cueState(s.frame)).hidden, false, 'Cue returns on resume');
+
+    // Keys still reach the game (cue swallows nothing)
+    const x0 = await s.frame.evaluate(() => window.__BIZARRO_MELEE__.getMatch().fighters[0].x);
+    await s.page.keyboard.down('KeyD');
+    await s.page.waitForTimeout(350);
+    await s.page.keyboard.up('KeyD');
+    await s.page.keyboard.press('KeyJ');
+    const x1 = await s.frame.evaluate(() => window.__BIZARRO_MELEE__.getMatch().fighters[0].x);
+    assert.ok(x1 > x0 + 5, `P1 must move right with D while the cue is up (${x0} -> ${x1})`);
+    await s.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getKeyboardCue().done, null, { timeout: 8000 });
+    st = await cueState(s.frame);
+    assert.equal(st.hidden, true, 'Cue dismissed after move + action');
+    assert.ok(st.tracker.playingFrames >= 120 && st.tracker.playingFrames < 360,
+      `Dismiss should land between the 2s floor and 6s cap (${st.tracker.playingFrames})`);
+
+    // Second Quick Fight in the same session: no cue
+    await s.frame.evaluate(() => window.__BIZARRO_MELEE__.openScreen('title'));
+    await clickQuickFight(s.frame);
+    await s.page.waitForTimeout(150);
+    assert.equal((await cueState(s.frame)).hidden, true, 'Cue must not reappear on a second Quick Fight');
+    await s.ctx.close();
+    console.log('PASS: Keyboard cue (defaults) shows in intro, no focus/pointer capture, no HUD overlap, pause-frozen, dismissed, once per session');
+  }
+
+  // 2. Stored remap, tapJump off, and denied storage
+  {
+    const s = await openFrame({ __initScript: seedController({ keyBinds: { attack: ['KeyZ'], special: ['KeyX'], jump: ['KeyC'], shield: ['ShiftLeft'] } }) });
+    await clickQuickFight(s.frame);
+    const st = await cueState(s.frame);
+    assert.equal(st.hidden, false);
+    assert.equal(st.custom, '1');
+    assert.equal(st.text, 'CUSTOM KEYS Move WASD / Arrows Jump W / C Attack Z Special X Shield Shift Pause Esc');
+    const cOver = await cueOverlaps(s.frame);
+    assert.deepEqual(cOver.hit, [], `Custom cue overlaps HUD: ${cOver.hit.join(', ')}`);
+    assert.ok(cOver.h <= 40, `Custom cue must stay one row at 1280x720 (${cOver.h}px)`);
+    await s.page.screenshot({ path: path.join(OUT_DIR, '16-kb-cue-custom.png') });
+    await s.ctx.close();
+
+    const t = await openFrame({ __initScript: seedController({ tapJump: false }) });
+    await clickQuickFight(t.frame);
+    const tst = await cueState(t.frame);
+    assert.equal(tst.hidden, false);
+    assert.equal(tst.text, 'KEYS Move WASD / Arrows Jump Space Attack J Special K Shield L Pause Esc');
+    await t.ctx.close();
+
+    const d = await openFrame({ viewport: { width: 1440, height: 900 } }, true);
+    await clickQuickFight(d.frame);
+    const dst = await cueState(d.frame);
+    assert.equal(dst.hidden, false);
+    assert.equal(dst.text, DEFAULT_TEXT);
+    const dOver = await cueOverlaps(d.frame);
+    assert.deepEqual(dOver.hit, [], `Cue overlaps HUD at 1440x900: ${dOver.hit.join(', ')}`);
+    assert.ok(dOver.h <= 40, `Cue must stay one row at 1440x900 (${dOver.h}px)`);
+    await d.ctx.close();
+    console.log('PASS: Keyboard cue reflects stored remaps (CUSTOM KEYS), tapJump off, and denied-storage defaults at 1440x900');
+  }
+
+  // 3. Touch-capable phone: cue never shows; hybrid laptop: a touch hides it immediately
+  {
+    const m = await openFrame({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    await m.frame.locator('#btn-quick-fight').tap();
+    let sawCue = false;
+    for (let i = 0; i < 20; i++) {
+      const st = await cueState(m.frame);
+      assert.equal(st.touch, '1', 'Touch controls should be up');
+      if (!st.hidden) sawCue = true;
+      await m.page.waitForTimeout(100);
+    }
+    assert.equal(sawCue, false, 'Cue must stay hidden on touch through intro and play');
+    await m.ctx.close();
+
+    // Touch laptop: mouse-click Quick Fight with no key pressed yet -> touch UI, no cue;
+    // the first physical key hides touch controls and brings the cue up.
+    const h = await openFrame({ hasTouch: true });
+    await clickQuickFight(h.frame);
+    let hst = await cueState(h.frame);
+    assert.equal(hst.touch, '1', 'Touch laptop starts with touch controls');
+    assert.equal(hst.hidden, true, 'No cue over touch controls');
+    await h.page.keyboard.press('ShiftLeft');
+    await h.page.waitForTimeout(80);
+    hst = await cueState(h.frame);
+    assert.equal(hst.touch, '0', 'Physical key hides touch controls');
+    assert.equal(hst.hidden, false, 'Physical key on a hybrid device shows the cue');
+    await h.page.touchscreen.tap(640, 360);
+    await h.page.waitForTimeout(50);
+    hst = await cueState(h.frame);
+    assert.equal(hst.touch, '1');
+    assert.equal(hst.hidden, true, 'Touch on a hybrid device hides the cue');
+    await h.ctx.close();
+    console.log('PASS: Keyboard cue suppressed on touch and hidden by a hybrid touch');
+  }
+
+  // 4. Gamepad: connected before launch keeps it hidden; mid-cue hot-plug hides it without phantom edges
+  {
+    const installPad = () => {
+      const pad = {
+        index: 0, connected: true, mapping: 'standard', timestamp: 1,
+        id: 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)',
+        axes: [0, 0, 0, 0],
+        buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })),
+      };
+      Object.defineProperty(navigator, 'getGamepads', { value: () => [pad, null, null, null], configurable: true });
+      const ev = new Event('gamepadconnected');
+      Object.defineProperty(ev, 'gamepad', { value: pad });
+      window.dispatchEvent(ev);
+    };
+    const g = await openFrame();
+    await g.frame.evaluate(installPad);
+    await clickQuickFight(g.frame);
+    for (let i = 0; i < 10; i++) {
+      assert.equal((await cueState(g.frame)).hidden, true, 'Cue hidden with a gamepad connected');
+      await g.page.waitForTimeout(100);
+    }
+    assert.equal(await g.frame.evaluate(() => document.getElementById('pad-hint-bar')?.hidden ?? true), true, 'Pad hint bar hidden in match');
+    await g.ctx.close();
+
+    const hp = await openFrame();
+    await clickQuickFight(hp.frame);
+    assert.equal((await cueState(hp.frame)).hidden, false);
+    const plugFrame = await hp.frame.evaluate(() => window.__BIZARRO_MELEE__.getMatch().frame);
+    await hp.frame.evaluate(installPad);
+    await hp.frame.waitForFunction(() => document.getElementById('hud-kb-cue').hidden, null, { timeout: 5000 }).catch(() => {});
+    const hiddenFrame = await hp.frame.evaluate(() => window.__BIZARRO_MELEE__.getMatch().frame);
+    // One rAF can run several fixed-step catch-up ticks right after launch; the unit test pins the same-tick hide.
+    assert.ok(hiddenFrame - plugFrame <= 10, `Cue must hide on the first render after hot-plug (${plugFrame} -> ${hiddenFrame})`);
+    await hp.page.waitForTimeout(200);
+    const after = await cueState(hp.frame);
+    assert.equal(after.hidden, true, `Gamepad hot-plug hides the cue (${JSON.stringify(after)})`);
+    assert.equal(after.focusInside, false);
+    assert.equal(after.screen, 'match', 'Hot-plug must not pause the match');
+    assert.notEqual(after.status, 'paused');
+    await hp.ctx.close();
+    console.log('PASS: Keyboard cue suppressed with a gamepad and hidden on mid-cue hot-plug (no pause edge)');
+  }
 }
 
 function loadPlaywright() {
@@ -1364,7 +1667,9 @@ async function runBrowserProof() {
   const externalRequests = [];
 
   async function openFrame(options = {}, denyStorage = false, legacy = false) {
-    const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...options });
+    const { __initScript, ...ctxOptions } = options;
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...ctxOptions });
+    if (__initScript) await ctx.addInitScript(__initScript.fn, __initScript.arg);
     if (denyStorage) {
       await ctx.addInitScript(() => {
         Object.defineProperty(window, 'localStorage', {
@@ -1812,6 +2117,8 @@ async function runBrowserProof() {
     assert.ok((await leg.frame.evaluate(() => window.__BIZARRO_MELEE__.getMatch()?.frame || 0)) > 5);
     await leg.ctx.close();
     console.log('PASS: Strict legacy opaque-origin sandbox plays cleanly');
+
+    await runKeyboardCueBrowserChecks(openFrame);
 
     // E. Live Two-Peer Browser Online Lockstep E2E (Lobby handshake -> Match sync -> Guest Results credit -> Disconnect abort)
     const p2pQueues = { host: { 0: [], 1: [] }, guest: { 0: [], 1: [] } };
