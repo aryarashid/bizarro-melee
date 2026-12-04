@@ -125,7 +125,7 @@ function radialStick(rawX, rawY, deadzone, curve = 1.0, maxRange = 1.0) {
   return [(x / mag) * scaled, (y / mag) * scaled];
 }
 
-function defaultConfig() {
+export function defaultConfig() {
   const { pause, ...keys } = P1;
   return {
     tapJump: true,

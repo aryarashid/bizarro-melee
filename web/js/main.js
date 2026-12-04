@@ -11,7 +11,8 @@ import * as Physics from './physics.js';
 import { ITEM_DEF } from './items.js';
 import { EVENTS, getEventById } from './events.js';
 import { computeCpuInput } from './ai.js';
-import { InputManager, createEmptyInput } from './input.js';
+import { InputManager, createEmptyInput, defaultConfig } from './input.js';
+import { KeyboardCueTracker, buildKeyboardCue } from './kb-cue.js';
 import { GameRenderer } from './render.js';
 import { GameRenderer3D } from './render3d.js';
 import { SoundEngine } from './audio.js';
@@ -50,6 +51,7 @@ const renderer2d = new GameRenderer(canvas2d);
 const renderer3d = new GameRenderer3D(canvas3d, canvas2d, renderer2d);
 const sound = new SoundEngine();
 const input = new InputManager();
+const kbCue = new KeyboardCueTracker();
 const dpad = createDpadBridge();
 
 const app = {
@@ -228,6 +230,47 @@ function updateTouchVisibility() {
   const visible = Boolean(inPlay && showTouch);
   tc.hidden = !visible;
   document.body.dataset.touch = visible ? '1' : '0';
+  syncKeyboardCue();
+}
+
+// First single-player Quick Fight keyboard cue. Read-only: reflects the live
+// bindings, never takes focus or input, and hides for touch/gamepad play.
+function renderKeyboardCue(el) {
+  const cue = buildKeyboardCue(input.getConfig(), defaultConfig());
+  el.textContent = '';
+  el.dataset.custom = cue.custom ? '1' : '0';
+  const title = document.createElement('span');
+  title.className = 'kb-cue-title';
+  title.textContent = cue.title;
+  el.appendChild(title);
+  for (const item of cue.items) {
+    const group = document.createElement('span');
+    group.className = 'kb-cue-item';
+    group.dataset.action = item.action;
+    group.append(item.label + ' ');
+    item.keys.forEach((k, i) => {
+      if (i) group.append(' / ');
+      const key = document.createElement('kbd');
+      key.textContent = k;
+      group.appendChild(key);
+    });
+    el.appendChild(group);
+  }
+}
+
+function syncKeyboardCue(p1Input = null, advance = false) {
+  const el = $('hud-kb-cue');
+  if (!el) return;
+  const visible = kbCue.update({
+    match: app.match,
+    screen: app.screen,
+    inputMode: input.getInputMode ? input.getInputMode() : 'keyboard',
+    touchUi: document.body.dataset.touch === '1',
+    p1Input,
+    advance,
+  });
+  if (visible && el.hidden) renderKeyboardCue(el);
+  if (el.hidden === visible) el.hidden = !visible;
 }
 
 function startAttractMatch() {
@@ -2568,6 +2611,10 @@ function wireUi() {
     app.ports[1].isCpu = true;
     app.selectedStageId = STAGES[0].id;
     launchConfiguredMatch();
+    if (app.screen === 'match' && app.match?.mode === MODE.VS_STOCK && app.match.fighters.filter((f) => !f.isCpu).length === 1) {
+      kbCue.arm(app.match);
+      syncKeyboardCue();
+    }
   });
 
   const openCssFor = (mode, badge, rulesVisible, startLabel) => {
@@ -3234,6 +3281,7 @@ function tickSimulation() {
     }
 
     stepMatch(app.match, inputsByPort);
+    syncKeyboardCue(polled[0], true);
     if (app.match.mode === MODE.ONLINE && app.onlineMatchActive && app.onlineSession?.getStats().active && app.match.frame > 0 && app.match.frame % 60 === 0) {
       app.onlineSession.recordLocalChecksum(app.match.frame, computeMatchChecksum(app.match));
     }
@@ -3346,6 +3394,13 @@ async function boot() {
       gfx: renderer3d.isActive() ? '3d' : '2d',
     }),
     getMatch: () => app.match,
+    getKeyboardCue: () => ({
+      visible: kbCue.visible,
+      done: kbCue.done,
+      playingFrames: kbCue.playingFrames,
+      shownThisSession: kbCue.shownThisSession,
+      inputMode: input.getInputMode(),
+    }),
     openScreen: (s) => showScreen(s),
     startQuickMatch: () => {
       app.selectedMode = MODE.VS_STOCK;
