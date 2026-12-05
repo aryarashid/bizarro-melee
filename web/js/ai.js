@@ -310,7 +310,7 @@ function computeMittInput(match, f, target) {
       ['clap', f.grounded && d < 155 ? shielding ? 8 : 5 : 0],
     ].map(([tell, weight]) => [tell, tell === f.bossLastAttack ? weight * 0.1 : weight]);
     let roll = cpuRandom(f, match) * weights.reduce((sum, [, w]) => sum + w, 0);
-    f.bossPlan = weights.find(([, weight]) => (roll -= weight) < 0)[0];
+    f.bossPlan = (weights.find(([, weight]) => (roll -= weight) < 0) ?? weights[0])[0];
   }
   const next = f.bossPlan;
   const reach = { gun: 620, slap: 265, slam: 140, sweep: 650, drill: 230, clap: 110 }[next];

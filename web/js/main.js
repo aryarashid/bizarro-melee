@@ -139,6 +139,8 @@ const app = {
   controllerLoaded: false,
   preloadControllerChanges: [],
   resultsInputLockUntil: 0,
+  recordsBoardReqId: 0,
+  activeBoardId: 'homerun-distance',
 };
 
 // Buttons mashed during the GAME! banner must not act on Results the moment it opens.
@@ -377,6 +379,7 @@ function showScreen(name) {
   const matchOverlay = isMatchOverlayScreen(name);
   const onlineOverlay = Boolean(matchOverlay && app.onlineMatchActive && app.onlineMenuOpen);
   if (name !== 'match') resetTouchUi();
+  if (name !== 'controller') app.rebindAction = null;
 
   clearPadFocus();
   input.setMenuMode?.(name !== 'match');
@@ -1172,7 +1175,11 @@ function launchConfiguredMatch(onlineCfg = null) {
   if (app.selectedMode === MODE.TRAINING) {
     app.match.timeScale = app.trainingSpeed;
     app.match.trainingCpuMode = app.trainingCpuMode;
-    app.match.trainingConfig = { cpuBehavior: app.trainingCpuMode, cpuDi: app.trainingDi };
+    app.match.trainingConfig = {
+      ...(app.match.trainingConfig || {}),
+      cpuBehavior: app.trainingCpuMode,
+      cpuDi: app.trainingDi,
+    };
   }
 
   renderer3d.reset(app.match.stage);
@@ -2561,7 +2568,11 @@ function handleGamepadMenus() {
       if (btn && !btn.disabled) btn.click();
       return;
     }
-    if (app.screen === 'results') { $('btn-results-rematch')?.click(); return; }
+    if (app.screen === 'results') {
+      const btn = $('btn-results-rematch');
+      if (btn && !btn.hidden && !btn.disabled) btn.click();
+      return;
+    }
     if (app.screen === 'title') {
       $('btn-quick-fight')?.click();
       return;
@@ -2772,6 +2783,8 @@ function refreshOnlineUi() {
 }
 
 async function openRecordsBoard(boardId = 'homerun-distance') {
+  app.activeBoardId = boardId;
+  const reqId = ++app.recordsBoardReqId;
   const sum = $('records-summary');
   sum.textContent = '';
   for (const [lbl, val] of [
@@ -2799,6 +2812,7 @@ async function openRecordsBoard(boardId = 'homerun-distance') {
   const list = $('leaderboard-list');
   list.textContent = 'Loading rankings...';
   const entries = await dpad.getLeaderboard(boardId, 10);
+  if (reqId !== app.recordsBoardReqId) return;
   list.textContent = '';
   if (!entries || !entries.length) {
     const empty = document.createElement('div');
@@ -2952,18 +2966,15 @@ function wireUi() {
     }
   });
 
-  const openCssFor = (mode, badge, rulesVisible, startLabel) => {
-    sound.unlock(); sound.playUi('select');
-    app.selectedMode = mode;
-    app.activeCssPort = 0;
-    app.cssPortManualByP1 = false;
-    $('css-mode-badge').textContent = badge;
-    $('css-rules-bar').hidden = !rulesVisible;
-    $('btn-css-start').textContent = startLabel;
-    syncConnectedControllersToCss(true);
-    resetCssCursors();
-    syncCssSelection();
-    showScreen('css');
+  const CSS_MODE_CHROME = {
+    [MODE.VS_STOCK]: { badge: 'VS STOCK', rulesVisible: true, startLabel: 'Stage Select →' },
+    [MODE.VS_TIME]: { badge: 'VS TIME', rulesVisible: true, startLabel: 'Stage Select →' },
+    [MODE.CLASSIC]: { badge: 'CLASSIC ARCADE', rulesVisible: false, startLabel: 'Start Classic →' },
+    [MODE.TARGETS]: { badge: 'BREAK THE TARGETS', rulesVisible: false, startLabel: 'Start Targets →' },
+    [MODE.HOMERUN]: { badge: 'HOME-RUN DERBY', rulesVisible: false, startLabel: 'Launch Derby →' },
+    [MODE.MULTIMAN]: { badge: 'MULTI-MAN BRAWL', rulesVisible: false, startLabel: 'Fight 25 Interns →' },
+    [MODE.TRAINING]: { badge: 'TRAINING LAB', rulesVisible: false, startLabel: 'Stage Select →' },
+    [MODE.ONLINE]: { badge: 'ONLINE', rulesVisible: false, startLabel: 'Stage Select →' },
   };
 
   const syncVsRulesUi = () => {
@@ -2981,10 +2992,29 @@ function wireUi() {
     }
   };
 
+  const syncCssModeChrome = (mode = app.selectedMode) => {
+    const chrome = CSS_MODE_CHROME[mode] || CSS_MODE_CHROME[MODE.VS_STOCK];
+    if ($('css-mode-badge')) $('css-mode-badge').textContent = chrome.badge;
+    if ($('css-rules-bar')) $('css-rules-bar').hidden = !chrome.rulesVisible;
+    if ($('btn-css-start')) $('btn-css-start').textContent = chrome.startLabel;
+    if (mode === MODE.VS_STOCK || mode === MODE.VS_TIME) syncVsRulesUi();
+  };
+
+  const openCssFor = (mode) => {
+    sound.unlock(); sound.playUi('select');
+    app.selectedMode = mode;
+    app.activeCssPort = 0;
+    app.cssPortManualByP1 = false;
+    syncCssModeChrome(mode);
+    syncConnectedControllersToCss(true);
+    resetCssCursors();
+    syncCssSelection();
+    showScreen('css');
+  };
+
   $('btn-vs-mode').addEventListener('click', () => {
     const vsMode = $('sel-vs-rule')?.value === MODE.VS_TIME ? MODE.VS_TIME : MODE.VS_STOCK;
-    openCssFor(vsMode, vsMode === MODE.VS_TIME ? 'VS TIME' : 'VS STOCK', true, 'Stage Select →');
-    syncVsRulesUi();
+    openCssFor(vsMode);
   });
   $('sel-vs-rule')?.addEventListener('change', (e) => {
     app.selectedMode = e.target.value === MODE.VS_TIME ? MODE.VS_TIME : MODE.VS_STOCK;
@@ -2995,12 +3025,12 @@ function wireUi() {
   $('btn-events-back')?.addEventListener('click', () => { sound.playUi('back'); showScreen('title'); });
   $('btn-classic').addEventListener('click', () => {
     resetClassicRun();
-    openCssFor(MODE.CLASSIC, 'CLASSIC ARCADE', false, 'Start Classic →');
+    openCssFor(MODE.CLASSIC);
   });
-  $('btn-targets').addEventListener('click', () => openCssFor(MODE.TARGETS, 'BREAK THE TARGETS', false, 'Start Targets →'));
-  $('btn-homerun').addEventListener('click', () => openCssFor(MODE.HOMERUN, 'HOME-RUN DERBY', false, 'Launch Derby →'));
-  $('btn-multiman').addEventListener('click', () => openCssFor(MODE.MULTIMAN, 'MULTI-MAN BRAWL', false, 'Fight 25 Interns →'));
-  $('btn-training').addEventListener('click', () => { app.trainingHitboxes = true; openCssFor(MODE.TRAINING, 'TRAINING LAB', false, 'Stage Select →'); });
+  $('btn-targets').addEventListener('click', () => openCssFor(MODE.TARGETS));
+  $('btn-homerun').addEventListener('click', () => openCssFor(MODE.HOMERUN));
+  $('btn-multiman').addEventListener('click', () => openCssFor(MODE.MULTIMAN));
+  $('btn-training').addEventListener('click', () => { app.trainingHitboxes = true; openCssFor(MODE.TRAINING); });
 
   $('btn-online').addEventListener('click', () => { sound.unlock(); sound.playUi('select'); refreshOnlineUi(); showScreen('online'); });
   $('btn-leaderboards').addEventListener('click', () => { sound.unlock(); sound.playUi('select'); showScreen('records'); openRecordsBoard('homerun-distance'); });
@@ -3204,7 +3234,11 @@ function wireUi() {
       ref.lastComboCount = 0;
       ref.lastCombo = '';
       ref.lastBuffKey = '';
+      ref.lastRes = '';
       ref.isDanger = false;
+      if (ref.buffsEl) { ref.buffsEl.hidden = true; ref.buffsEl.textContent = ''; }
+      if (ref.comboEl) { ref.comboEl.textContent = ''; ref.comboEl.className = 'hud-combo'; }
+      if (ref.resEl) { ref.resEl.hidden = true; ref.resEl.textContent = ''; }
       ref.card.style.transform = '';
       ref.pctEl.style.transform = '';
       ref.pctEl.classList.remove('danger');
@@ -3384,6 +3418,14 @@ function wireUi() {
     launchConfiguredMatch();
   });
   $('btn-pause-hitboxes').addEventListener('click', toggleHitboxes);
+  const clearActiveMatch = () => {
+    app.onlineMatchActive = false;
+    app.onlineReconnecting = false;
+    app.onlineReconnectFrames = 0;
+    app.onlineMenuOpen = false;
+    app.match = null;
+    if (app.attractMatch) renderer3d.reset(app.attractMatch.stage);
+  };
   const exitMatchToSelect = () => {
     const wasOnline = app.match?.mode === MODE.ONLINE || app.selectedMode === MODE.ONLINE;
     const wasEvent = app.match?.mode === EVENT_MODE() || app.selectedMode === EVENT_MODE();
@@ -3391,9 +3433,7 @@ function wireUi() {
       app.onlineSession?.sendLeave();
       app.onlineSession?.stop();
     }
-    app.onlineMatchActive = false;
-    app.onlineMenuOpen = false;
-    app.match = null;
+    clearActiveMatch();
     if (wasOnline) {
       refreshOnlineUi();
       showScreen('online');
@@ -3401,6 +3441,8 @@ function wireUi() {
       buildEventsGrid();
       showScreen('events');
     } else {
+      syncCssModeChrome(app.selectedMode);
+      syncConnectedControllersToCss(true);
       resetCssCursors();
       syncCssSelection();
       showScreen('css');
@@ -3412,9 +3454,7 @@ function wireUi() {
       app.onlineSession?.sendLeave();
       app.onlineSession?.stop();
     }
-    app.onlineMatchActive = false;
-    app.onlineMenuOpen = false;
-    app.match = null;
+    clearActiveMatch();
     showScreen('title');
   });
 
@@ -3465,7 +3505,7 @@ function wireUi() {
     launchConfiguredMatch();
   });
   onResultsButton('btn-results-css', exitMatchToSelect);
-  onResultsButton('btn-results-title', () => { app.match = null; showScreen('title'); });
+  onResultsButton('btn-results-title', () => { clearActiveMatch(); showScreen('title'); });
 
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape' && !e.repeat && (app.screen === 'match' || app.screen === 'pause')) {
@@ -3500,6 +3540,7 @@ function wireUi() {
     sound.setBackgrounded?.(document.hidden);
     if (document.hidden) {
       resetTouchUi();
+      input.clearHolds();
       if (app.screen === 'match' && !app.onlineMatchActive) togglePause(true);
     }
   });
@@ -3880,7 +3921,11 @@ async function boot() {
       }
       if (app.match) {
         app.match.trainingCpuMode = app.trainingCpuMode;
-        app.match.trainingConfig = { cpuBehavior: app.trainingCpuMode, cpuDi: app.trainingDi };
+        app.match.trainingConfig = {
+          ...(app.match.trainingConfig || {}),
+          cpuBehavior: app.trainingCpuMode,
+          cpuDi: app.trainingDi,
+        };
       }
     },
   };
@@ -3921,14 +3966,19 @@ async function boot() {
   if (savedRec && typeof savedRec === 'object' && !Array.isArray(savedRec)) {
     // Copy only known fields with sane types. A bad value (a string total, or the null that
     // JSON.stringify writes for NaN) would otherwise be shown and re-saved after every match.
+    const validEventIds = new Set(EVENTS.map((ev) => ev.id));
     for (const [key, fallback] of Object.entries(app.records)) {
       const v = savedRec[key];
       if (Array.isArray(fallback)) {
-        if (Array.isArray(v)) app.records[key] = v.filter((id) => typeof id === 'string');
+        if (Array.isArray(v)) {
+          app.records[key] = [...new Set(v.filter((id) => typeof id === 'string' && validEventIds.has(id)))];
+        }
       } else if (Number.isFinite(v) && v >= 0) {
         app.records[key] = v;
       }
     }
+    if (app.screen === 'events') buildEventsGrid();
+    else if (app.screen === 'records') openRecordsBoard(app.activeBoardId);
   }
   const savedSet = await dpad.loadSave('settings');
   // The title screen is live while saves load. Keep what the player changed meanwhile on top of the save.

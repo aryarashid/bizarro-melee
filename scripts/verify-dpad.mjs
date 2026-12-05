@@ -1287,6 +1287,150 @@ async function runUnitTests() {
   await runHostStallUnitTests();
   await runSaveRetryUnitTests();
   await runReliabilityWave2UnitTests();
+  await runWave6UnitTests();
+}
+
+// Wave 6 unit tests: combat tech lockout, team/event explosive self-damage, and Training reset invariants.
+async function runWave6UnitTests() {
+  const { STATE, MODE, ITEM_FREQUENCY, MELEE } = await import('../web/js/constants.js');
+  const { createMatch, stepMatch, resetTrainingMatch, spawnItemNow } = await import('../web/js/physics.js');
+  const { createEmptyInput } = await import('../web/js/input.js');
+
+  // 1. Ground shielding / L-canceling must NOT trigger techLock; double-tapping Shield in Tumble must NOT cancel an active techTimer.
+  {
+    const m = createMatch({
+      mode: MODE.VS_STOCK, stageId: 'final-obligation', introFrames: 0, itemFrequency: ITEM_FREQUENCY.OFF,
+      players: [{ port: 0, fighterId: 'faux' }, { port: 1, fighterId: 'garth' }],
+    });
+    const f = m.fighters[0];
+    // Press Shield while grounded in IDLE
+    const sh = createEmptyInput();
+    sh.shield = sh.shieldPressed = true;
+    stepMatch(m, [sh, createEmptyInput()]);
+    assert.equal(f.techLock, 0, `Pressing Shield while grounded must not set techLock (got ${f.techLock})`);
+
+    // Pressing Shield to L-cancel an airborne aerial (S.ATTACK) must also NOT set techLock
+    f.grounded = false; f.onPlatformId = null; f.y = 80; f.vy = -4;
+    f.state = STATE.ATTACK; f.moveKey = 'nair'; f.moveData = f.def.moves.nair; f.moveFrame = 4;
+    stepMatch(m, [sh, createEmptyInput()]);
+    assert.equal(f.techLock, 0, `Pressing Shield to L-cancel an aerial must not set techLock (got ${f.techLock})`);
+    assert.ok(f.lCancelTimer > 0, 'L-cancel timer must still arm on airborne Shield press');
+
+    // Now put fighter into airborne tumble falling onto deck 8 frames later and press Shield to tech
+    f.grounded = false; f.onPlatformId = null; f.state = STATE.TUMBLE; f.stateFrame = 1;
+    f.hitstun = 30; f.y = 40; f.vy = -8; f.kbVy = -2; f.kbVx = 0; f.techTimer = 0;
+    let teched = false;
+    for (let t = 0; t < 15; t++) {
+      const inp = createEmptyInput();
+      if (t === 0) inp.shield = inp.shieldPressed = true;
+      stepMatch(m, [inp, createEmptyInput()]);
+      if (m.events.some((e) => e.type === 'tech' && e.tech === 'TECH')) teched = true;
+    }
+    assert.ok(teched, 'Fighter must be able to tech after shielding on the ground <40 frames earlier');
+
+    // Double-tapping Shield inside an already-open tech window must preserve techTimer (not wipe it to 0)
+    const m2 = createMatch({
+      mode: MODE.VS_STOCK, stageId: 'final-obligation', introFrames: 0, itemFrequency: ITEM_FREQUENCY.OFF,
+      players: [{ port: 0, fighterId: 'faux' }, { port: 1, fighterId: 'garth' }],
+    });
+    const f2 = m2.fighters[0];
+    f2.grounded = false; f2.onPlatformId = null; f2.state = STATE.TUMBLE; f2.stateFrame = 1;
+    f2.hitstun = 40; f2.y = 95; f2.vy = -10; f2.kbVy = -2; f2.kbVx = 0; f2.techLock = 0; f2.techTimer = 0;
+    let doubleTapTeched = false;
+    for (let t = 0; t < 16; t++) {
+      const inp = createEmptyInput();
+      if (t === 0 || t === 3) inp.shield = inp.shieldPressed = true;
+      stepMatch(m2, [inp, createEmptyInput()]);
+      if (t === 3) assert.ok(f2.techTimer > 0, `Second Shield press during active tech window must not clear techTimer (got ${f2.techTimer})`);
+      if (m2.events.some((e) => e.type === 'tech' && e.tech === 'TECH')) doubleTapTeched = true;
+    }
+    assert.ok(doubleTapTeched, 'Double-tapping Shield while tech window is open must still land TECH');
+
+    // Anti-mash lockout still blocks a late Shield press after an early Tumble press expired
+    const m3 = createMatch({
+      mode: MODE.VS_STOCK, stageId: 'final-obligation', introFrames: 0, itemFrequency: ITEM_FREQUENCY.OFF,
+      players: [{ port: 0, fighterId: 'faux' }, { port: 1, fighterId: 'garth' }],
+    });
+    const f3 = m3.fighters[0];
+    f3.grounded = false; f3.onPlatformId = null; f3.state = STATE.TUMBLE; f3.stateFrame = 1;
+    f3.hitstun = 60; f3.y = 400; f3.vy = -2; f3.kbVy = 0; f3.kbVx = 0;
+    const p0 = createEmptyInput(); p0.shield = p0.shieldPressed = true;
+    stepMatch(m3, [p0, createEmptyInput()]);
+    assert.ok(f3.techLock > 0 && f3.techTimer > 0, 'Early Tumble Shield press opens tech window and starts lockout');
+    for (let t = 0; t < MELEE.TECH_WINDOW + 2; t++) {
+      f3.y = 400; f3.vy = 0; f3.state = STATE.TUMBLE; f3.hitstun = 40;
+      stepMatch(m3, [createEmptyInput(), createEmptyInput()]);
+    }
+    assert.equal(f3.techTimer, 0, 'Early tech window should expire');
+    assert.ok(f3.techLock > 0, 'Tech lockout should still be active after window expires');
+    stepMatch(m3, [p0, createEmptyInput()]);
+    assert.equal(f3.techTimer, 0, 'Shield press during active tech lockout must not open a new tech window');
+  }
+
+  // 2. Explosive items (Alarm-Omb) must still damage their own owner in Team Battle / Multi-Man / Events while protecting teammates.
+  {
+    const m = createMatch({
+      mode: MODE.VS_STOCK, stageId: 'final-obligation', introFrames: 0, itemFrequency: ITEM_FREQUENCY.OFF,
+      players: [
+        { port: 0, fighterId: 'faux', team: 'red' },
+        { port: 1, fighterId: 'garth', team: 'red' },
+        { port: 2, fighterId: 'bario', team: 'blue' },
+      ],
+    });
+    const [owner, mate, foe] = m.fighters;
+    owner.x = 0; owner.y = 0; owner.grounded = true; owner.invulnFrames = 0;
+    mate.x = 30; mate.y = 0; mate.grounded = true; mate.invulnFrames = 0;
+    foe.x = -30; foe.y = 0; foe.grounded = true; foe.invulnFrames = 0;
+    const bomb = spawnItemNow(m, 'alarm_omb', 0, 10);
+    bomb.holderPort = owner.port;
+    owner.heldItemId = bomb.id;
+    bomb.state = 'held';
+    bomb.fuse = 1;
+    stepMatch(m, [createEmptyInput(), createEmptyInput(), createEmptyInput()]);
+    assert.ok(owner.percent > 0, `Alarm-Omb explosion must damage its owner even when on a team (got ${owner.percent}%)`);
+    assert.equal(mate.percent, 0, `Alarm-Omb explosion must NOT damage owner's teammate (got ${mate.percent}%)`);
+    assert.ok(foe.percent > 0, `Alarm-Omb explosion must damage opponent (got ${foe.percent}%)`);
+  }
+
+  // 3. resetTrainingMatch must preserve Training mode, stage, fighters, CPU behavior & DI across partial, nullish, nested, and repeated resets.
+  {
+    const m = createMatch({
+      mode: MODE.TRAINING, stageId: 'final-obligation', stocks: 99, timeSeconds: 0, itemFrequency: ITEM_FREQUENCY.OFF,
+      trainingConfig: { cpuBehavior: 'stand', cpuDi: 'none' },
+      players: [{ port: 0, fighterId: 'garth' }, { port: 1, fighterId: 'captain-pigeon', isCpu: true }],
+    });
+    // Update behavior/DI on a match originally constructed with nested trainingConfig, then reset twice
+    m.trainingConfig.cpuBehavior = 'evade';
+    m.trainingConfig.cpuDi = 'survival';
+    m.timeScale = 0.5;
+    m.status = 'paused';
+    m._prePauseStatus = 'intro';
+    resetTrainingMatch(m);
+    assert.equal(m.mode, MODE.TRAINING, `resetTrainingMatch must stay in training mode, got ${m.mode}`);
+    assert.equal(m.stage.id, 'final-obligation', `resetTrainingMatch must keep stage, got ${m.stage.id}`);
+    assert.deepEqual(m.fighters.map((f) => f.fighterId), ['garth', 'captain-pigeon'], 'resetTrainingMatch must keep picked fighters');
+    assert.equal(m.fighters[0].stocks, 99, 'resetTrainingMatch must keep 99 stocks');
+    assert.equal(m.itemFrequency, ITEM_FREQUENCY.OFF, 'resetTrainingMatch must keep items off');
+    assert.equal(m.trainingConfig.cpuBehavior, 'evade', 'resetTrainingMatch must preserve updated cpuBehavior over nested initial config');
+    assert.equal(m.trainingConfig.cpuDi, 'survival', 'resetTrainingMatch must preserve updated cpuDi over nested initial config');
+    assert.equal(m.timeScale, 0.5, 'resetTrainingMatch must preserve timeScale');
+    assert.equal(m._prePauseStatus, 'playing', 'resetTrainingMatch while paused from intro must resume to playing, not intro');
+
+    // Partial overwrite & nullish trainingConfig must also reset cleanly without throwing
+    m.trainingConfig = { cpuBehavior: 'shield', cpuDi: 'combo' };
+    resetTrainingMatch(m);
+    assert.equal(m.mode, MODE.TRAINING, 'Repeated reset after partial trainingConfig must stay in training mode');
+    assert.equal(m.trainingConfig.cpuBehavior, 'shield', 'Partial trainingConfig cpuBehavior preserved');
+    assert.equal(m.trainingConfig.cpuDi, 'combo', 'Partial trainingConfig cpuDi preserved');
+
+    m.trainingConfig = null;
+    resetTrainingMatch(m);
+    assert.equal(m.mode, MODE.TRAINING, 'Nullish trainingConfig reset must stay in training mode without throwing');
+    assert.equal(m.stage.id, 'final-obligation', 'Nullish trainingConfig reset must keep current stage');
+    assert.deepEqual(m.fighters.map((f) => f.fighterId), ['garth', 'captain-pigeon'], 'Nullish trainingConfig reset must keep current fighters');
+  }
+
+  console.log('PASS: Wave 6 unit tests (tech lockout isolation, team explosive self-damage, Training reset invariants)');
 }
 
 // Reliability wave 2: interrupted save reload flush, corrupted records/controller recovery,
@@ -2563,6 +2707,262 @@ async function runWave5BrowserChecks(openFrame) {
   if (failures.length) throw failures[0];
 }
 
+// Wave 6 browser checks: Training Lab Reset Pos state retention, CSS mode chrome sync on match exit,
+// Records/Events async race + corrupted clearedEvents sanitization, hidden Results Rematch pad guard,
+// and Controller rebind cleanup on screen leave.
+async function runWave6BrowserChecks(openFrame) {
+  // 1. Training Lab Reset Pos (HUD + Pause) must keep mode=training, picked stage & fighters, speed/CPU/DI, and working Spawn Item.
+  {
+    const tr = await openFrame();
+    await tr.frame.locator('#btn-training').click();
+    await tr.page.waitForTimeout(120);
+    // Pick Garth for P1 and Captain Pigeon for P2
+    await tr.frame.locator('#css-grid .css-tile[data-fighter-id="garth"]').click();
+    await tr.frame.locator('#btn-active-port-1').click();
+    await tr.frame.locator('#css-grid .css-tile[data-fighter-id="captain-pigeon"]').click();
+    await tr.frame.locator('#btn-css-start').click();
+    await tr.page.waitForTimeout(120);
+    // Pick Final Obligation (2nd stage card)
+    await tr.frame.locator('#stage-grid .stage-card').filter({ hasText: 'Final Obligation' }).click();
+    await tr.page.waitForTimeout(250);
+    await tr.frame.locator('#sel-train-speed').selectOption('0.5');
+    await tr.frame.locator('#sel-train-cpu').selectOption('evade');
+    await tr.frame.locator('#sel-train-di').selectOption('survival');
+    await tr.frame.evaluate(() => {
+      const m = window.__BIZARRO_MELEE__.getMatch();
+      m.fighters[1].percent = 77;
+      m.fighters[0].metalFrames = 300;
+    });
+    await tr.page.waitForTimeout(100);
+    const buffBeforeReset = await tr.frame.evaluate(() => {
+      const el = document.querySelector('#hud-fighters .hud-card .hud-buffs');
+      return { hidden: el?.hidden, text: el?.textContent || '' };
+    });
+    assert.equal(buffBeforeReset.hidden, false, 'METAL buff pill should render before Reset Pos');
+    assert.ok(buffBeforeReset.text.includes('METAL'), `Expected METAL pill before Reset Pos, got "${buffBeforeReset.text}"`);
+    // Click HUD Reset Pos
+    await tr.frame.locator('#btn-hud-reset').click();
+    await tr.page.waitForTimeout(180);
+    const afterHudReset = await tr.frame.evaluate(() => {
+      const m = window.__BIZARRO_MELEE__.getMatch();
+      const buffEl = document.querySelector('#hud-fighters .hud-card .hud-buffs');
+      return {
+        mode: m?.mode,
+        stageId: m?.stage?.id,
+        fighters: m?.fighters?.map((f) => f.fighterId),
+        percents: m?.fighters?.map((f) => f.percent),
+        stocks: m?.fighters?.[0]?.stocks,
+        itemFreq: m?.itemFrequency,
+        timeScale: m?.timeScale,
+        cpuBehavior: m?.trainingConfig?.cpuBehavior,
+        cpuDi: m?.trainingConfig?.cpuDi,
+        status: m?.status,
+        buffHidden: buffEl?.hidden,
+        buffText: buffEl?.textContent || '',
+      };
+    });
+    assert.equal(afterHudReset.buffHidden, true, `HUD Reset Pos must clear and hide stale buff pills (got "${afterHudReset.buffText}")`);
+    assert.equal(afterHudReset.buffText, '', `HUD Reset Pos must clear buff pill text (got "${afterHudReset.buffText}")`);
+    assert.equal(afterHudReset.mode, 'training', `HUD Reset Pos must stay in training mode, got ${JSON.stringify(afterHudReset)}`);
+    assert.equal(afterHudReset.stageId, 'final-obligation', `HUD Reset Pos must keep Final Obligation stage, got ${afterHudReset.stageId}`);
+    assert.deepEqual(afterHudReset.fighters, ['garth', 'captain-pigeon'], `HUD Reset Pos must keep picked fighters, got ${JSON.stringify(afterHudReset.fighters)}`);
+    assert.deepEqual(afterHudReset.percents, [0, 0], 'HUD Reset Pos must reset damage to 0%');
+    assert.equal(afterHudReset.stocks, 99, 'HUD Reset Pos must keep 99 training stocks');
+    assert.equal(afterHudReset.itemFreq, 'off', 'HUD Reset Pos must keep random items off');
+    assert.equal(afterHudReset.timeScale, 0.5, 'HUD Reset Pos must preserve 0.5x speed');
+    assert.equal(afterHudReset.cpuBehavior, 'evade', 'HUD Reset Pos must preserve CPU behavior');
+    assert.equal(afterHudReset.cpuDi, 'survival', 'HUD Reset Pos must preserve CPU DI');
+    assert.equal(afterHudReset.status, 'playing', 'HUD Reset Pos must remain playing (no READY/GO intro)');
+
+    // Spawn Item must still work after Reset Pos
+    await tr.frame.locator('#btn-train-spawn').click();
+    await tr.page.waitForTimeout(100);
+    const itemsAfterReset = await tr.frame.evaluate(() => window.__BIZARRO_MELEE__.getMatch()?.items?.length || 0);
+    assert.ok(itemsAfterReset >= 1, `Spawn Item must still work after Reset Pos (items=${itemsAfterReset})`);
+
+    // Pause -> Reset Pos -> Resume must also preserve Training Lab cleanly
+    await tr.frame.locator('#btn-hud-pause').click();
+    await tr.page.waitForTimeout(100);
+    await tr.frame.locator('#btn-pause-train-reset').click();
+    await tr.page.waitForTimeout(100);
+    await tr.frame.locator('#btn-pause-resume').click();
+    await tr.page.waitForTimeout(150);
+    const afterPauseReset = await tr.frame.evaluate(() => {
+      const m = window.__BIZARRO_MELEE__.getMatch();
+      return { mode: m?.mode, stageId: m?.stage?.id, fighters: m?.fighters?.map((f) => f.fighterId), status: m?.status };
+    });
+    assert.equal(afterPauseReset.mode, 'training', 'Pause Reset Pos must keep training mode');
+    assert.equal(afterPauseReset.stageId, 'final-obligation', 'Pause Reset Pos must keep Final Obligation');
+    assert.deepEqual(afterPauseReset.fighters, ['garth', 'captain-pigeon'], 'Pause Reset Pos must keep picked fighters');
+    assert.equal(afterPauseReset.status, 'playing', 'Resume after Pause Reset Pos must be playing');
+    await tr.ctx.close();
+    console.log('PASS: Training Lab Reset Pos (HUD & Pause) preserves mode, stage, fighters, speed/CPU/DI & Spawn Item');
+  }
+
+  // 2. Exiting Quick Fight to Character Select after Training or VS Time must restore VS Stock CSS chrome (rules bar, badge, stock chip, infinity time).
+  {
+    const css = await openFrame();
+    // Visit Training Lab first (hides #css-rules-bar and sets badge to TRAINING LAB)
+    await css.frame.locator('#btn-training').click();
+    await css.page.waitForTimeout(80);
+    await css.frame.locator('#btn-css-back').click();
+    await css.page.waitForTimeout(80);
+    // Launch Quick Fight (VS Stock), then Pause -> Character Select
+    await css.frame.locator('#btn-quick-fight').click();
+    await css.page.waitForTimeout(150);
+    await css.frame.locator('#btn-hud-pause').click();
+    await css.page.waitForTimeout(100);
+    await css.frame.locator('#btn-pause-css').click();
+    await css.page.waitForTimeout(120);
+    const afterTrainingQuick = await css.frame.evaluate(() => ({
+      screen: window.__BIZARRO_MELEE__.getState().screen,
+      badge: document.getElementById('css-mode-badge')?.textContent,
+      rulesHidden: document.getElementById('css-rules-bar')?.hidden,
+      stocksHidden: document.getElementById('chip-stocks')?.hidden,
+      infDisabled: document.querySelector('#sel-time option[value="0"]')?.disabled,
+      startText: document.getElementById('btn-css-start')?.textContent,
+    }));
+    assert.equal(afterTrainingQuick.screen, 'css', 'Pause -> Character Select must open CSS');
+    assert.equal(afterTrainingQuick.badge, 'VS STOCK', `CSS badge must be VS STOCK after Quick Fight, got "${afterTrainingQuick.badge}"`);
+    assert.equal(afterTrainingQuick.rulesHidden, false, 'VS rules bar must be visible when entering CSS from Quick Fight after Training Lab');
+    assert.equal(afterTrainingQuick.stocksHidden, false, 'Stocks chip must be visible in VS Stock');
+    assert.equal(afterTrainingQuick.infDisabled, false, 'Infinity time option must be enabled in VS Stock');
+
+    // Now switch to VS Time (hides stocks chip & disables infinity), return to Title -> Quick Fight -> Pause -> CSS
+    await css.frame.locator('#sel-vs-rule').selectOption('vs-time');
+    await css.page.waitForTimeout(80);
+    await css.frame.locator('#btn-css-back').click();
+    await css.page.waitForTimeout(80);
+    await css.frame.locator('#btn-quick-fight').click();
+    await css.page.waitForTimeout(150);
+    await css.frame.locator('#btn-hud-pause').click();
+    await css.page.waitForTimeout(100);
+    await css.frame.locator('#btn-pause-css').click();
+    await css.page.waitForTimeout(120);
+    const afterTimeQuick = await css.frame.evaluate(() => ({
+      badge: document.getElementById('css-mode-badge')?.textContent,
+      stocksHidden: document.getElementById('chip-stocks')?.hidden,
+      infDisabled: document.querySelector('#sel-time option[value="0"]')?.disabled,
+    }));
+    assert.equal(afterTimeQuick.badge, 'VS STOCK', `CSS badge must reset to VS STOCK after VS Time -> Quick Fight, got "${afterTimeQuick.badge}"`);
+    assert.equal(afterTimeQuick.stocksHidden, false, 'Stocks chip must be visible again after VS Time -> Quick Fight -> CSS');
+    assert.equal(afterTimeQuick.infDisabled, false, 'Infinity time option must be re-enabled after VS Time -> Quick Fight -> CSS');
+    await css.ctx.close();
+    console.log('PASS: Exiting Quick Fight to Character Select restores VS rules bar, mode badge, stocks chip & infinity time');
+  }
+
+  // 3. Records async tab-switch race, boot records load refresh on Events screen, and corrupted clearedEvents sanitization.
+  {
+    const stub = {
+      fn: () => {
+        let releaseRec;
+        const recGate = new Promise((r) => { releaseRec = r; });
+        let releaseSlowBoard;
+        const slowBoardGate = new Promise((r) => { releaseSlowBoard = r; });
+        window.__releaseRec = () => releaseRec();
+        window.__releaseSlowBoard = () => releaseSlowBoard();
+        window.dpad = {
+          version: 2,
+          init: async () => ({ version: 2, player: { id: 'u-rec', name: 'Tester' } }),
+          player: { get: async () => ({ id: 'u-rec', name: 'Tester' }) },
+          requestStats: async () => true,
+          saves: {
+            load: async (slot) => {
+              if (slot === 'records') {
+                await recGate;
+                return JSON.stringify({
+                  matchesWon: 3, kosScored: 12, wavedashes: 5,
+                  clearedEvents: ['ev-20xx-mirror', 'ev-20xx-mirror', 'stale-removed-event'],
+                });
+              }
+              return null;
+            },
+            save: async () => true,
+          },
+          listLeaderboardEntries: async (id) => {
+            if (id === 'homerun-distance') {
+              await slowBoardGate;
+              return [{ username: 'StaleHomerun', score: 9999, globalRank: 1 }];
+            }
+            return [{ username: 'FreshTargets', score: 12345, globalRank: 1 }];
+          },
+        };
+      },
+    };
+    const rec = await openFrame({ __initScript: stub });
+    // Open Events screen BEFORE records save resolves
+    await rec.frame.locator('#btn-events').click();
+    await rec.page.waitForTimeout(80);
+    await rec.frame.evaluate(() => window.__releaseRec());
+    await rec.frame.waitForFunction(() => document.getElementById('events-progress-pill')?.textContent === '1 / 9 Cleared', null, { timeout: 4000 });
+    const evPill = await rec.frame.locator('#events-progress-pill').textContent();
+    assert.equal(evPill, '1 / 9 Cleared', `Events screen must refresh after boot records load and sanitize duplicates/invalid IDs (got "${evPill}")`);
+
+    // Open Records -> Home-Run Derby (slow) is auto-requested; switch immediately to Break the Targets (fast), then resolve Home-Run Derby
+    await rec.frame.locator('#btn-events-back').click();
+    await rec.page.waitForTimeout(80);
+    await rec.frame.locator('#btn-leaderboards').click();
+    await rec.page.waitForTimeout(60);
+    await rec.frame.locator('[data-board="targets-time"]').click();
+    await rec.frame.waitForFunction(() => document.getElementById('leaderboard-list')?.textContent?.includes('FreshTargets'), null, { timeout: 3000 });
+    await rec.frame.evaluate(() => window.__releaseSlowBoard());
+    await rec.page.waitForTimeout(150);
+    const lbText = await rec.frame.locator('#leaderboard-list').textContent();
+    assert.ok(lbText.includes('FreshTargets') && !lbText.includes('StaleHomerun'),
+      `Stale slower leaderboard response must NOT overwrite active tab (got "${lbText}")`);
+    await rec.ctx.close();
+    console.log('PASS: Records leaderboard tab race prevented, boot records refresh Events live, and invalid clearedEvents sanitized');
+  }
+
+  // 4. Hidden Results Rematch button ignores Gamepad Start + Controller rebind cancels when leaving Controller screen.
+  {
+    const ui = await openFrame();
+    await ui.frame.evaluate(() => {
+      const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+      window.__mockStartPad = {
+        index: 0, connected: true, mapping: 'standard', id: 'Xbox Wireless Controller (STANDARD GAMEPAD)',
+        axes: [0, 0, 0, 0], buttons,
+      };
+      Object.defineProperty(navigator, 'getGamepads', {
+        value: () => [window.__mockStartPad, null, null, null],
+        configurable: true,
+      });
+    });
+    await ui.frame.evaluate(() => {
+      window.__BIZARRO_MELEE__.startQuickMatch();
+      const m = window.__BIZARRO_MELEE__.getMatch();
+      m.status = 'ended';
+      m.winnerPort = 0;
+      window.__BIZARRO_MELEE__.showResults();
+      // Simulate aborted/guest Results where Rematch is hidden
+      document.getElementById('btn-results-rematch').hidden = true;
+    });
+    // Wait past the 1s Results mash lock
+    await ui.page.waitForTimeout(1150);
+    await ui.frame.evaluate(() => { window.__mockStartPad.buttons[9] = { pressed: true, value: 1 }; });
+    await ui.page.waitForTimeout(160);
+    await ui.frame.evaluate(() => { window.__mockStartPad.buttons[9] = { pressed: false, value: 0 }; });
+    const screenAfterHiddenStart = await ui.frame.evaluate(() => window.__BIZARRO_MELEE__.getState().screen);
+    assert.equal(screenAfterHiddenStart, 'results', `Gamepad Start must NOT fire hidden #btn-results-rematch (screen="${screenAfterHiddenStart}")`);
+
+    // Open Controller screen, start rebinding Attack, leave screen via openScreen('title'), return -> listening state must be cleared
+    await ui.frame.evaluate(() => window.__BIZARRO_MELEE__.openScreen('controller'));
+    await ui.page.waitForTimeout(80);
+    await ui.frame.locator('#ctrl-rebind-list button[data-rebind-action="attack"]').click();
+    await ui.page.waitForTimeout(60);
+    assert.ok(await ui.frame.locator('#ctrl-rebind-list button[data-rebind-action="attack"]').evaluate((el) => el.classList.contains('listening')),
+      'Attack rebind button should enter listening state');
+    await ui.frame.evaluate(() => window.__BIZARRO_MELEE__.openScreen('title'));
+    await ui.page.waitForTimeout(60);
+    await ui.frame.evaluate(() => window.__BIZARRO_MELEE__.openScreen('controller'));
+    await ui.page.waitForTimeout(80);
+    const stillListening = await ui.frame.locator('#ctrl-rebind-list button.listening').count();
+    assert.equal(stillListening, 0, 'Leaving Controller screen must cancel pending rebind listening state');
+    await ui.ctx.close();
+    console.log('PASS: Hidden Results Rematch ignores Gamepad Start; leaving Controller screen cancels pending rebind');
+  }
+}
+
 function loadPlaywright() {
   const candidates = [
     process.env.PLAYWRIGHT_MODULE,
@@ -2687,6 +3087,7 @@ async function runBrowserProof() {
   try {
     await runControllerScreenBrowserChecks(openFrame, gameUrl);
     await runWave5BrowserChecks(openFrame);
+    await runWave6BrowserChecks(openFrame);
 
     // A. Desktop 1280x720 flow: Title -> CSS (28 fighters) -> Match -> Controls -> Pause -> Training Hitboxes
     const desk = await openFrame();

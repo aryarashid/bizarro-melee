@@ -360,13 +360,24 @@ export function createMatch(config = {}) {
     }
   }
   if (mode === MODE.TRAINING) {
-    match.trainingConfig = { ...config, cpuBehavior: config.cpuBehavior ?? config.trainingCpuMode ?? 'stand', cpuDi: config.cpuDi ?? 'none', ...config.trainingConfig, mode, giantPorts: [], startPercent: 0, introFrames: 0,
-      players: [...unique.values()].map((p) => ({ ...p })) };
+    const { trainingConfig: nestedTraining, ...restConfig } = config;
+    const nested = nestedTraining && typeof nestedTraining === 'object' ? nestedTraining : {};
+    match.trainingConfig = {
+      ...restConfig,
+      ...nested,
+      cpuBehavior: config.cpuBehavior ?? nested.cpuBehavior ?? config.trainingCpuMode ?? 'stand',
+      cpuDi: config.cpuDi ?? nested.cpuDi ?? 'none',
+      mode,
+      giantPorts: [],
+      startPercent: 0,
+      introFrames: 0,
+      players: [...unique.values()].map((p) => ({ ...p })),
+    };
     // Keep the original Training UI field in sync with the public config.
     Object.defineProperty(match, 'trainingCpuMode', {
       enumerable: true, configurable: true,
-      get() { return this.trainingConfig.cpuBehavior; },
-      set(value) { this.trainingConfig.cpuBehavior = value; },
+      get() { return this.trainingConfig?.cpuBehavior ?? 'stand'; },
+      set(value) { if (this.trainingConfig) this.trainingConfig.cpuBehavior = value; },
     });
   }
   return match;
@@ -374,9 +385,36 @@ export function createMatch(config = {}) {
 
 export function resetTrainingMatch(match) {
   if (match.mode !== MODE.TRAINING) return match;
-  const fresh = createMatch({ ...match.trainingConfig, hitboxesVisible: match.hitboxesVisible,
-    timeScale: match.timeScale, trainingCpuMode: match.trainingCpuMode });
-  if (match.status === 'paused') fresh.status = 'paused';
+  const { trainingConfig: _nested, ...cfg } = (match.trainingConfig && typeof match.trainingConfig === 'object')
+    ? match.trainingConfig
+    : {};
+  const fallbackPlayers = Array.isArray(match.fighters) && match.fighters.length
+    ? match.fighters.map((f) => ({
+        port: f.port, fighterId: f.fighterId, paletteIndex: f.paletteIndex,
+        isCpu: f.isCpu, cpuLevel: f.cpuLevel, name: f.name, team: f.team,
+      }))
+    : undefined;
+  const cpuBehavior = cfg.cpuBehavior ?? match.trainingCpuMode ?? 'stand';
+  const fresh = createMatch({
+    ...cfg,
+    mode: MODE.TRAINING,
+    stageId: cfg.stageId ?? match.stage?.id,
+    stocks: cfg.stocks ?? 99,
+    timeSeconds: 0,
+    itemFrequency: ITEM_FREQUENCY.OFF,
+    introFrames: 0,
+    players: Array.isArray(cfg.players) && cfg.players.length ? cfg.players : fallbackPlayers,
+    hitboxesVisible: match.hitboxesVisible,
+    timeScale: match.timeScale,
+    cpuBehavior,
+    cpuDi: cfg.cpuDi ?? 'none',
+    trainingCpuMode: cpuBehavior,
+  });
+  if (match.status === 'paused') {
+    fresh.status = 'paused';
+    fresh._prePauseStatus = 'playing';
+  }
+  match.trainingConfig = fresh.trainingConfig;
   return Object.assign(match, fresh);
 }
 
@@ -1500,8 +1538,8 @@ function updateState(match, f, input) {
   if (input.shieldPressed || input.grabPressed) {
     f.lCancelTimer = MELEE.LCANCEL_WINDOW + 1;
   }
-  if (input.shieldPressed) {
-    f.techTimer = !f.techLock && (f.state === S.TUMBLE || f.state === S.HITSTUN) ? MELEE.TECH_WINDOW : 0;
+  if (input.shieldPressed && (f.state === S.TUMBLE || f.state === S.HITSTUN)) {
+    if (!f.techLock) f.techTimer = MELEE.TECH_WINDOW;
     f.techLock = MELEE.TECH_LOCKOUT;
   }
   if (f.sleepImmuneFrames > 0) f.sleepImmuneFrames--;
@@ -3645,7 +3683,7 @@ function blast(match, a, point, radius, m, key, hitOwner = true) {
   match.events.push({ type: 'explosion', x: point.x, y: point.y, radius });
   hitTargets(match, box, box);
   for (const v of match.fighters) {
-    if ((!hitOwner && a === v) || teammates(a, v) || intangible(v) ||
+    if ((a === v ? !hitOwner : teammates(a, v)) || intangible(v) ||
         !circleHits(box, v.hurtbox) && !shieldHits(box, v)) continue;
     strike(match, a, v, m, { key, facing: Math.sign(v.x - box.x) || a?.facing || 1, box, projectile: true });
   }
