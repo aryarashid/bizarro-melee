@@ -114,6 +114,34 @@ const pressure = (n) => Math.max(0, unit(n));
 const triggerNoise = (v) => (v < 0.08 ? 0 : Math.min(1, (v - 0.08) / 0.92));
 const copyBinds = (bindings) => Object.fromEntries(Object.entries(bindings).map(([action, codes]) => [action, codes && [...codes]]));
 
+// Pause stays out: binding a button to Attack must never take Start off the pause action.
+const PAD_REBIND_ACTIONS = ['attack', 'special', 'jump', 'shield', 'grab', 'taunt'];
+
+// W/A/S/D and the arrows steer, and poll() never lets them fire Jump. A swap must not hand one to
+// another action (every Up press would fire it), and one left on Jump does not count as a usable key.
+const MOVE_KEYS = new Set([...ARROWS, ...WASD]);
+
+// Give `action` only `code` and remove `code` from every other action. An action that would lose
+// its last usable binding takes the rebound action's old one (a swap), else one of its own free
+// defaults. It is never left empty: saved configs with empty bindings are rejected on load.
+function exclusiveBind(binds, action, code, defaults = {}, skip = new Set()) {
+  const prev = binds[action] || [];
+  const next = { ...copyBinds(binds), [action]: [code] };
+  for (const [other, codes] of Object.entries(next)) {
+    if (other === action || !codes?.includes(code)) continue;
+    const rest = codes.filter((c) => c !== code);
+    if (!rest.some((c) => !skip.has(c))) {
+      const taken = new Set(Object.values(next).flat());
+      const free = (c) => c !== code && !taken.has(c) && !skip.has(c);
+      const spare = prev.find(free) ?? (defaults[other] || []).find(free);
+      // Nothing free to hand over: keep the shared key rather than leave the action unbound.
+      rest.push(spare ?? code);
+    }
+    next[other] = rest;
+  }
+  return next;
+}
+
 function radialStick(rawX, rawY, deadzone, curve = 1.0, maxRange = 1.0) {
   const x = unit(rawX);
   const y = unit(rawY);
@@ -465,6 +493,31 @@ export class InputManager {
       }
     }
     this.boundKeys = new Set(Object.values(this.config.keyBinds).flat());
+    return this.getConfig();
+  }
+
+  // Bind one key to an action and take it off every other action, so one press never fires two.
+  rebindKey(action, code) {
+    const binds = this.config.keyBinds;
+    if (!Object.hasOwn(binds, action) || typeof code !== 'string' || !/^[A-Za-z][A-Za-z0-9]{0,39}$/.test(code)) return this.getConfig();
+    this.config.keyBinds = exclusiveBind(binds, action, code, defaultConfig().keyBinds, MOVE_KEYS);
+    this.boundKeys = new Set(Object.values(this.config.keyBinds).flat());
+    return this.getConfig();
+  }
+
+  // Same for a Pad 1 button. Actions still on the hardware default (null) are compared by Pad 1's default buttons.
+  rebindPadButton(action, button) {
+    if (!PAD_REBIND_ACTIONS.includes(action) || !Number.isInteger(button) || button < 0 || button >= 128) return this.getConfig();
+    const defaults = this.getDefaultPadBindings(0);
+    const effective = Object.fromEntries(PAD_REBIND_ACTIONS.map((a) => [a, this.config.padBinds[a] ?? defaults[a] ?? []]));
+    const next = exclusiveBind(effective, action, button, defaults);
+    // With Z-jump on, the last Grab button jumps. Taking it off Grab would quietly make another
+    // button jump instead, so leave Grab as it was in that case.
+    if (this.config.zJump && action !== 'grab' && effective.grab.at(-1) === button) next.grab = effective.grab;
+    for (const a of PAD_REBIND_ACTIONS) {
+      // Untouched actions stay null so they keep following whichever controller is plugged in.
+      if (a === action || next[a].join() !== effective[a].join()) this.config.padBinds[a] = next[a];
+    }
     return this.getConfig();
   }
 

@@ -1283,6 +1283,7 @@ async function runUnitTests() {
   console.log(`PASS: Home-Run Derby, Master Mitt (380 HP, Phase 2, ${seenTells.size} tells), AI Ladder & 28/28 Lowrule cave validated`);
 
   await runKeyboardCueUnitTests();
+  await runRebindUnitTests();
   await runHostStallUnitTests();
   await runSaveRetryUnitTests();
   await runReliabilityWave2UnitTests();
@@ -1788,6 +1789,131 @@ async function runHostStallUnitTests() {
   console.log('PASS: Hung dpad host init/saves.load cannot block boot (shared timeout budget, local fallback, late recovery)');
 }
 
+// Rebinding on the Controller screen: one key or button belongs to one action.
+async function runRebindUnitTests() {
+  const { InputManager, defaultConfig } = await import('../web/js/input.js');
+  const owners = (binds, code) => Object.entries(binds).filter(([, codes]) => (codes || []).includes(code)).map(([a]) => a);
+  const press = (im, code) => {
+    im.keys.clear(); im.taps.clear();
+    im.keys.add(code); im.taps.add(code);
+    const f = im.poll(1, false, [0])[0];
+    im.keys.clear(); im.taps.clear();
+    return f;
+  };
+
+  // Keyboard: J moves from Attack to Jump; Attack keeps Z; pressing J only jumps.
+  const im = new InputManager({ rootEl: null });
+  let cfg = im.rebindKey('jump', 'KeyJ');
+  assert.deepEqual(cfg.keyBinds.jump, ['KeyJ']);
+  assert.deepEqual(owners(cfg.keyBinds, 'KeyJ'), ['jump']);
+  assert.deepEqual(cfg.keyBinds.attack, ['KeyZ']);
+  let f = press(im, 'KeyJ');
+  assert.equal(f.jump, true);
+  assert.equal(f.attack, false, 'J must not also attack after it was rebound to Jump');
+  assert.equal(press(im, 'KeyZ').attack, true, 'Attack still works on Z');
+
+  // A lone key that gets taken swaps to the rebound action's old key.
+  cfg = im.rebindKey('attack', 'KeyO');
+  assert.deepEqual(cfg.keyBinds.shortHop, ['KeyZ']);
+  assert.deepEqual(owners(cfg.keyBinds, 'KeyO'), ['attack']);
+
+  // With no old key free, the action falls back to one of its own free defaults, never to empty.
+  const imB = new InputManager({ rootEl: null });
+  imB.setConfig({ keyBinds: { attack: ['KeyQ'], taunt: ['KeyQ'] } }); // an old save that already shares a key
+  cfg = imB.rebindKey('attack', 'KeyQ');
+  assert.deepEqual(cfg.keyBinds.attack, ['KeyQ']);
+  assert.deepEqual(cfg.keyBinds.taunt, ['KeyT'], 'Taunt falls back to its default T');
+  for (const [action, codes] of Object.entries(cfg.keyBinds)) assert.ok(codes.length > 0, `${action} must not be left unbound`);
+  // Nothing free at all (Grab's old key is Q itself, Taunt's defaults are T, taken by Jump, and Q):
+  // keep the shared key rather than unbind the action.
+  const imC = new InputManager({ rootEl: null });
+  imC.setConfig({ keyBinds: { taunt: ['KeyQ'], grab: ['KeyQ'], jump: ['KeyT'] } });
+  cfg = imC.rebindKey('grab', 'KeyQ');
+  assert.deepEqual(cfg.keyBinds.grab, ['KeyQ']);
+  assert.deepEqual(cfg.keyBinds.taunt, ['KeyQ'], 'With no free key, Taunt keeps Q instead of being unbound');
+
+  // A swap never hands out a movement key. Jump's old keys start with W, which is Up.
+  const imW = new InputManager({ rootEl: null });
+  cfg = imW.rebindKey('jump', 'KeyO');
+  assert.deepEqual(cfg.keyBinds.shortHop, ['Space'], 'Short Hop must swap to Space, not W');
+  imW.rebindKey('attack', 'KeyJ');
+  cfg = imW.rebindKey('jump', 'KeyJ');
+  assert.ok(!cfg.keyBinds.attack.includes('KeyW'), `Attack must not get W: ${cfg.keyBinds.attack}`);
+  f = press(imW, 'KeyW');
+  assert.equal(f.attack, false, 'Pressing Up (W) must not attack');
+  assert.equal(Boolean(f.shortHopPressed), false, 'Pressing Up (W) must not short hop');
+  assert.equal(f.moveY, 1);
+  // W left on Jump is not a usable Jump key, so Jump still gets a real key.
+  const imT = new InputManager({ rootEl: null });
+  imT.setConfig({ tapJump: false });
+  imT.rebindKey('attack', 'Space');
+  cfg = imT.rebindKey('special', 'KeyI');
+  assert.ok(cfg.keyBinds.jump.some((c) => !['KeyW', 'ArrowUp'].includes(c)), `Jump must keep a usable key: ${cfg.keyBinds.jump}`);
+  const usable = cfg.keyBinds.jump.find((c) => c !== 'KeyW');
+  assert.equal(press(imT, usable).jump, true, 'Jump still works from the keyboard with tap-jump off');
+  // Invalid input is ignored.
+  const before = JSON.stringify(im.getConfig());
+  im.rebindKey('nope', 'KeyP');
+  im.rebindKey('attack', '');
+  assert.equal(JSON.stringify(im.getConfig()), before);
+  // A saved, fixed config reloads unchanged.
+  const reloaded = new InputManager({ rootEl: null });
+  reloaded.setConfig(JSON.parse(JSON.stringify(im.getConfig())));
+  assert.deepEqual(reloaded.getConfig().keyBinds, im.getConfig().keyBinds);
+  assert.deepEqual(defaultConfig().keyBinds.attack, ['KeyJ', 'KeyZ'], 'Defaults are not mutated by rebinding');
+
+  // Gamepad (standard layout: A=0 attack, B=1 special, X/Y=2/3 jump, Start=9 pause).
+  const origNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  try {
+    let pressed = [];
+    const pad = () => [{
+      index: 0, connected: true, mapping: 'standard',
+      id: 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)',
+      axes: [0, 0, 0, 0],
+      buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: pressed.includes(i), value: pressed.includes(i) ? 1 : 0 })),
+    }];
+    Object.defineProperty(globalThis, 'navigator', { value: { getGamepads: pad }, configurable: true });
+    const pim = new InputManager({ rootEl: null });
+    const padPress = (btn) => { pressed = [btn]; const r = pim.poll(1, false, [0])[0]; pressed = []; pim.poll(1, false, [0]); return r; };
+    pim.poll(1, false, [0]);
+    cfg = pim.rebindPadButton('attack', 1);
+    assert.deepEqual(cfg.padBinds.attack, [1]);
+    assert.deepEqual(cfg.padBinds.special, [0], 'Special lost B, so it swaps to A');
+    assert.equal(cfg.padBinds.jump, null, 'Untouched actions keep following the hardware layout');
+    assert.equal(cfg.padBinds.pause, null, 'Pause is never changed by a rebind');
+    f = padPress(1);
+    assert.equal(f.attack, true);
+    assert.equal(f.special, false, 'B must not also fire Special after it was rebound to Attack');
+    assert.equal(padPress(0).special, true);
+    cfg = pim.rebindPadButton('grab', 3);
+    assert.deepEqual(cfg.padBinds.jump, [2], 'Jump keeps X once Y moves to Grab');
+    f = padPress(3);
+    assert.equal(f.grab, true);
+    assert.equal(f.jump, false);
+    cfg = pim.rebindPadButton('attack', 9);
+    assert.equal(cfg.padBinds.pause, null, 'Binding Start to Attack leaves pause alone');
+    // Z-jump: the last Grab button (RB = 5) jumps. Rebinding RB must not quietly move jump to LB.
+    const zim = new InputManager({ rootEl: null });
+    zim.setConfig({ zJump: true });
+    zim.poll(1, false, [0]);
+    cfg = zim.rebindPadButton('attack', 5);
+    assert.equal(cfg.padBinds.grab, null, 'With Z-jump on, Grab keeps its Z button');
+    pressed = [4];
+    f = zim.poll(1, false, [0])[0];
+    pressed = [];
+    assert.equal(f.jump, false, 'LB must not start jumping after a rebind with Z-jump on');
+    assert.equal(f.grab, true);
+    const prevCfg = JSON.stringify(pim.getConfig());
+    pim.rebindPadButton('pause', 0);
+    pim.rebindPadButton('attack', -1);
+    assert.equal(JSON.stringify(pim.getConfig()), prevCfg, 'Invalid pad rebinds are ignored');
+  } finally {
+    if (origNav) Object.defineProperty(globalThis, 'navigator', origNav);
+    else delete globalThis.navigator;
+  }
+  console.log('PASS: Rebinding a key or pad button removes it from other actions, swaps lone bindings and never unbinds an action');
+}
+
 async function runKeyboardCueUnitTests() {
   const { buildKeyboardCue, formatKeyCode, KeyboardCueTracker, KB_CUE_MIN_PLAYING_FRAMES, KB_CUE_MAX_PLAYING_FRAMES } =
     await import('../web/js/kb-cue.js');
@@ -2145,6 +2271,109 @@ async function runKeyboardCueBrowserChecks(openFrame) {
   }
 }
 
+// Controller screen rebinds and the tech-feed toggle, driven through the real UI in the sandboxed iframe.
+async function runControllerScreenBrowserChecks(openFrame, gameUrl) {
+  const CTRL_KEY = 'bizarro-melee:v1:save:controller';
+  const SETTINGS_KEY = 'bizarro-melee:v1:save:settings';
+  // Run both checks before failing so one red run reports each regression.
+  const failures = [];
+  const check = async (fn) => { try { await fn(); } catch (err) { failures.push(err); console.log(`FAIL: ${err.message}`); } };
+
+  // 1. Rebinding a key must take it off every other action. Before the fix, binding Jump to J left
+  //    J on Attack too, so one press of J jumped and attacked.
+  await check(async () => {
+    const s = await openFrame();
+    await s.frame.locator('#btn-controller-open').click();
+    const row = (label) => s.frame.locator('#ctrl-rebind-list button', { hasText: label });
+    // Rows read "<key> / B<pad button>"; compare the keyboard key only.
+    const rowKey = async (label) => (await row(label).locator('kbd').textContent()).split(' / ')[0].trim();
+    const saved = async () => JSON.parse(await s.frame.evaluate((k) => localStorage.getItem(k), CTRL_KEY) || 'null');
+    const owners = (binds, code) => Object.entries(binds).filter(([, codes]) => (codes || []).includes(code)).map(([a]) => a);
+
+    await row('Jump (X/Y)').click();
+    await s.page.keyboard.press('j');
+    let cfg = await saved();
+    assert.ok(cfg, 'Rebinding a key must save the controller config');
+    assert.deepEqual(cfg.keyBinds.jump, ['KeyJ']);
+    assert.deepEqual(owners(cfg.keyBinds, 'KeyJ'), ['jump'],
+      `J is still bound to more than one action after rebinding Jump to J: ${owners(cfg.keyBinds, 'KeyJ').join(', ')}`);
+    assert.deepEqual(cfg.keyBinds.attack, ['KeyZ'], 'Attack keeps its other default key (Z) once J moves to Jump');
+    assert.equal(await rowKey('Attack (A)'), 'Z', 'The Attack row must stop showing J');
+
+    // An action whose only key is taken swaps to the rebound action's old key instead of keeping a duplicate.
+    await row('Attack (A)').click();
+    await s.page.keyboard.press('o');
+    cfg = await saved();
+    assert.deepEqual(cfg.keyBinds.attack, ['KeyO']);
+    assert.deepEqual(owners(cfg.keyBinds, 'KeyO'), ['attack'], 'O must belong only to Attack');
+    assert.deepEqual(cfg.keyBinds.shortHop, ['KeyZ'], 'Short Hop lost its only key, so it takes Attack\'s old key');
+    assert.equal(await rowKey('Short Hop'), 'Z');
+
+    // The fixed bindings survive a reload.
+    await s.page.reload();
+    await s.page.waitForTimeout(600);
+    s.frame = s.page.frames().find((f) => f.url().startsWith(gameUrl));
+    await s.frame.waitForFunction(() => Boolean(window.__BIZARRO_MELEE__), { timeout: 10000 });
+    await s.frame.locator('#btn-controller-open').click();
+    assert.equal(await rowKey('Jump (X/Y)'), 'J');
+    assert.equal(await rowKey('Attack (A)'), 'O');
+    assert.equal(await rowKey('Short Hop'), 'Z');
+    await s.ctx.close();
+    console.log('PASS: Rebinding a key on the Controller screen removes it from every other action (and swaps a lone key)');
+  });
+
+  // 1b. Same for a gamepad button: binding B to Attack must take it off Special (B's default action).
+  await check(async () => {
+    const s = await openFrame();
+    await s.frame.evaluate(() => {
+      window.__mockPad = { pressed: [] };
+      const mk = () => ({
+        index: 0, connected: true, mapping: 'standard', timestamp: performance.now(), axes: [0, 0, 0, 0],
+        id: 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)',
+        buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: window.__mockPad.pressed.includes(i), value: window.__mockPad.pressed.includes(i) ? 1 : 0 })),
+      });
+      Object.defineProperty(navigator, 'getGamepads', { value: () => [mk(), null, null, null], configurable: true });
+    });
+    await s.frame.locator('#btn-controller-open').click();
+    await s.page.waitForTimeout(200);
+    const row = (label) => s.frame.locator('#ctrl-rebind-list button', { hasText: label });
+    await row('Attack (A)').click();
+    await s.frame.evaluate(() => { window.__mockPad.pressed = [1]; });
+    await s.page.waitForTimeout(200);
+    await s.frame.evaluate(() => { window.__mockPad.pressed = []; });
+    await s.page.waitForTimeout(200);
+    const cfg = JSON.parse(await s.frame.evaluate((k) => localStorage.getItem(k), CTRL_KEY) || 'null');
+    assert.deepEqual(cfg?.padBinds?.attack, [1], 'Pressing B while Attack is listening binds B to Attack');
+    assert.deepEqual(cfg.padBinds.special, [0], 'B is still bound to Special after rebinding it to Attack (Special should swap to A)');
+    assert.equal(cfg.padBinds.jump, null, 'Untouched pad actions keep following the controller layout');
+    assert.equal((await row('Special (B)').locator('kbd').textContent()).trim(), 'K / B0');
+    await s.ctx.close();
+    console.log('PASS: Rebinding a gamepad button on the Controller screen removes it from the other action');
+  });
+
+  // 2. Turning off the tech & combo feed must survive a reload. Before the fix it was never saved.
+  await check(async () => {
+    const s = await openFrame();
+    await s.frame.locator('#btn-controller-open').click();
+    const box = () => s.frame.locator('#inp-tech-feed');
+    assert.equal(await box().isChecked(), true, 'Tech feed starts on');
+    await box().click();
+    assert.equal(await box().isChecked(), false);
+    const savedSettings = JSON.parse(await s.frame.evaluate((k) => localStorage.getItem(k), SETTINGS_KEY) || 'null');
+    assert.equal(savedSettings?.techFeed, false, 'Turning the tech feed off must save it');
+    await s.page.reload();
+    await s.page.waitForTimeout(600);
+    s.frame = s.page.frames().find((f) => f.url().startsWith(gameUrl));
+    await s.frame.waitForFunction(() => Boolean(window.__BIZARRO_MELEE__), { timeout: 10000 });
+    await s.frame.locator('#btn-controller-open').click();
+    // The checkbox is redrawn from the live in-game setting each time this screen opens.
+    assert.equal(await box().isChecked(), false, 'Tech feed turned itself back on after a reload');
+    await s.ctx.close();
+    console.log('PASS: Tech & combo feed setting is saved and restored on reload');
+  });
+  if (failures.length) throw failures[0];
+}
+
 function loadPlaywright() {
   const candidates = [
     process.env.PLAYWRIGHT_MODULE,
@@ -2267,6 +2496,8 @@ async function runBrowserProof() {
   }
 
   try {
+    await runControllerScreenBrowserChecks(openFrame, gameUrl);
+
     // A. Desktop 1280x720 flow: Title -> CSS (28 fighters) -> Match -> Controls -> Pause -> Training Hitboxes
     const desk = await openFrame();
     await desk.page.waitForTimeout(500);

@@ -2087,10 +2087,8 @@ function handleGamepadMenus() {
   if (app.screen === 'controller' && app.rebindAction && nav.rawPressed?.length) {
     const act = app.rebindAction;
     if (PAD_REBINDABLE.has(act)) {
-      const cfg = input.getConfig?.() || {};
       const pressedBtn = nav.rawPressedByPort?.[app.testerPadPort]?.[0] ?? nav.rawPressedByPort?.[0]?.[0] ?? nav.rawPressed[0];
-      const nextPadBinds = { ...(cfg.padBinds || {}), [act]: [pressedBtn] };
-      input.setConfig?.({ padBinds: nextPadBinds });
+      input.rebindPadButton(act, pressedBtn);
       dpad.saveData(input.getConfig(), 'controller');
       sound.playUi('select');
     }
@@ -2771,15 +2769,13 @@ function wireUi() {
     input.setConfig?.({ deadzone: v });
     persistCtrl();
   });
-  $('inp-tech-feed').addEventListener('change', (e) => { app.techFeedEnabled = e.target.checked; });
+  $('inp-tech-feed').addEventListener('change', (e) => { app.techFeedEnabled = e.target.checked; persistSettings(); });
   window.addEventListener('keydown', (e) => {
     if (app.screen === 'controller' && app.rebindAction) {
       e.preventDefault();
       e.stopPropagation();
       if (e.code !== 'Escape') {
-        const cfg = input.getConfig?.() || {};
-        const nextBinds = { ...(cfg.keyBinds || {}), [app.rebindAction]: [e.code] };
-        input.setConfig?.({ keyBinds: nextBinds });
+        input.rebindKey(app.rebindAction, e.code);
         persistCtrl();
       }
       app.rebindAction = null;
@@ -2797,6 +2793,7 @@ function wireUi() {
       shake: app.shakeEnabled,
       flash: app.flashEnabled,
       rumble: app.rumbleEnabled,
+      techFeed: app.techFeedEnabled,
     }, 'settings');
   };
 
@@ -3639,6 +3636,10 @@ async function boot() {
     if (typeof savedSet.rumble === 'boolean') {
       app.rumbleEnabled = savedSet.rumble;
       if ($('inp-rumble')) $('inp-rumble').checked = savedSet.rumble;
+    }
+    if (typeof savedSet.techFeed === 'boolean') {
+      app.techFeedEnabled = savedSet.techFeed;
+      if ($('inp-tech-feed')) $('inp-tech-feed').checked = savedSet.techFeed;
     }
   }
 
