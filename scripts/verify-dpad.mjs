@@ -2435,6 +2435,38 @@ async function runBrowserProof() {
 
     await runKeyboardCueBrowserChecks(openFrame);
 
+    // D1. A records save with bad field types must not poison career stats. NaN/Infinity are written
+    //     back as null by JSON.stringify, and a string total turns `+=` into string concatenation.
+    {
+      const seedRecords = {
+        fn: (raw) => { try { localStorage.setItem('bizarro-melee:v1:save:records', raw); } catch {} },
+        arg: '{"matchesWon":null,"kosScored":"12","wavedashes":-5,"classicClears":{},"homerunBest":"abc",'
+          + '"classicBest":5000,"targetsBestMs":null,"multimanBest":7,"clearedEvents":"oops",'
+          + '"__proto__":{"polluted":true}}',
+      };
+      const rec = await openFrame({ __initScript: seedRecords });
+      await rec.frame.locator('#btn-leaderboards').click();
+      const summary = await rec.frame.evaluate(() => document.getElementById('records-summary').textContent);
+      assert.ok(!/null|NaN|undefined|abc/.test(summary), `Records summary shows corrupt values: ${summary}`);
+      assert.ok(summary.includes('7 KOs'), `Valid fields in the same save must survive: ${summary}`);
+      await rec.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
+      await rec.page.waitForTimeout(300);
+      await rec.frame.evaluate(() => window.__BIZARRO_MELEE__.showResults());
+      await rec.page.waitForTimeout(300);
+      const saved = JSON.parse(await rec.frame.evaluate(() => localStorage.getItem('bizarro-melee:v1:save:records')));
+      for (const k of ['matchesWon', 'kosScored', 'wavedashes', 'classicClears', 'homerunBest', 'classicBest', 'targetsBestMs', 'multimanBest']) {
+        assert.ok(Number.isFinite(saved[k]) && saved[k] >= 0, `Saved records.${k} must be a non-negative number, got ${JSON.stringify(saved[k])}`);
+      }
+      assert.equal(saved.kosScored, 0, 'String KO total must not concatenate ("12" + 0 = "120")');
+      assert.equal(saved.classicBest, 5000);
+      assert.equal(saved.multimanBest, 7);
+      assert.ok(Array.isArray(saved.clearedEvents), 'clearedEvents must be saved as an array');
+      assert.equal(Object.getPrototypeOf(saved), Object.prototype);
+      assert.equal(await rec.frame.evaluate(() => ({}).polluted), undefined);
+      await rec.ctx.close();
+      console.log('PASS: Corrupted records save is cleaned on load; career stats stay numeric');
+    }
+
     // D2. A dpad host call that never settles must not freeze boot (frame loop starts after init + save loads).
     for (const hang of ['init', 'saves.load']) {
       const stub = {
