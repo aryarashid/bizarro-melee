@@ -6,6 +6,7 @@
  *   2. Headless simulation tests (movement, wavedash, combat, Home-Run Derby, Master Mitt).
  *   3. Reproducible dpad ZIP build + cross-origin iframe CSP/sandbox Playwright proof
  *      (desktop 1280x720, narrow desktop/iframe 768x520 + 960x540 keyboard cue, mobile portrait 390x844,
+ *       touch targets & HUD layout at 360x640/390x844/667x375/844x390/1024x768,
  *       legacy opaque sandbox, denied localStorage,
  *       zero external requests, zero console errors, screenshots for visual review).
  */
@@ -2157,6 +2158,93 @@ async function runBrowserProof() {
       }
       await landNoTouch.ctx.close();
       console.log(`PASS: Landscape 667x375 non-touch Event 8 HUD (${ev8NoTouch.map((c) => `${c.text} ${c.width}px`).join(' | ')}) verified`);
+    }
+
+    // B4. Touch targets & HUD layout: every touch control and in-match HUD button is >= 44px on touch,
+    //     touch buttons never overlap each other, the top row never collides with the timer/pill/Training bar,
+    //     and the Training toolbar starts on-screen and pans with a real touch drag. Desktop stays compact.
+    {
+      const hudGeom = () => {
+        const R = (el) => { const b = el.getBoundingClientRect(); return { id: el.id || el.textContent.trim(), l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height }; };
+        const shown = (el) => el && !el.closest('[hidden]') && el.getClientRects().length > 0;
+        const hit = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 1 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 1;
+        const touchBtns = [...document.querySelectorAll('#touch-controls .touch-btn')].filter(shown).map(R);
+        const hudBtns = [...document.querySelectorAll('.hud-top-right button')].filter(shown).map(R);
+        const bar = document.getElementById('hud-training-bar');
+        const barCtl = shown(bar) ? [...bar.querySelectorAll('button, select')].map(R) : [];
+        const fixed = [R(document.getElementById('hud-timer')), R(document.getElementById('hud-mode-info'))];
+        if (shown(bar)) fixed.push(R(bar));
+        const issues = [];
+        for (let i = 0; i < touchBtns.length; i++) for (let j = i + 1; j < touchBtns.length; j++)
+          if (hit(touchBtns[i], touchBtns[j])) issues.push(`touch ${touchBtns[i].id} x ${touchBtns[j].id}`);
+        for (const b of hudBtns) for (const f of fixed) if (hit(b, f)) issues.push(`hud ${b.id} x ${f.id || 'pill'}`);
+        if (shown(bar) && hit(fixed[0], fixed[2])) issues.push('timer x hud-training-bar');
+        if (hudBtns.some((b) => b.r > innerWidth + 0.5 || b.l < -0.5)) issues.push('hud button off-screen');
+        return {
+          touch: document.body.dataset.touch,
+          touchBtns: touchBtns.map((b) => [b.id, Math.round(b.w), Math.round(b.h)]),
+          hudBtns: hudBtns.map((b) => [b.id, Math.round(b.w), Math.round(b.h)]),
+          barCtl: barCtl.map((b) => [b.id, Math.round(b.l), Math.round(b.h)]),
+          barScroll: shown(bar) ? { scrollW: bar.scrollWidth, clientW: bar.clientWidth, rect: R(bar) } : null,
+          issues,
+        };
+      };
+      const evidence = [];
+      for (const [tw, th] of [[390, 844], [360, 640], [667, 375], [844, 390], [1024, 768]]) {
+        const t = await openFrame({ viewport: { width: tw, height: th }, hasTouch: true, isMobile: true });
+        await t.frame.evaluate(() => {
+          window.__BIZARRO_MELEE__.setTeamBattle(false, 4);
+          window.__BIZARRO_MELEE__.startMode('vs-stock', 'arguefield');
+        });
+        await t.page.waitForTimeout(900);
+        const vs = await t.frame.evaluate(hudGeom);
+        const tag = `${tw}x${th}`;
+        assert.equal(vs.touch, '1', `${tag}: touch controls should be up`);
+        assert.equal(vs.touchBtns.length, 7, `${tag}: expected 7 touch buttons`);
+        for (const [id, bw, bh] of [...vs.touchBtns, ...vs.hudBtns])
+          assert.ok(bw >= 44 && bh >= 44, `${tag}: "${id}" touch target ${bw}x${bh} is under 44px`);
+        assert.deepEqual(vs.issues, [], `${tag} VS: HUD/touch overlap ${JSON.stringify(vs.issues)}`);
+
+        await t.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('training', 'arguefield'));
+        await t.page.waitForTimeout(900);
+        const tr = await t.frame.evaluate(hudGeom);
+        for (const [id, bw, bh] of tr.hudBtns)
+          assert.ok(bw >= 44 && bh >= 44, `${tag} Training: "${id}" ${bw}x${bh} under 44px`);
+        assert.ok(tr.hudBtns.some(([id]) => id === 'btn-hud-pause'), `${tag} Training: Pause missing`);
+        assert.deepEqual(tr.issues, [], `${tag} Training: top-row overlap ${JSON.stringify(tr.issues)}`);
+        for (const [id, left, bh] of tr.barCtl) {
+          assert.ok(bh >= 44, `${tag} Training bar "${id}" is ${bh}px tall`);
+          assert.ok(left >= 0, `${tag} Training bar "${id}" starts off-screen at x=${left}`);
+        }
+        let panned = 0;
+        if (tr.barScroll.scrollW > tr.barScroll.clientW + 1) {
+          // Real touch drag across the bar (the iframe fills the host page at 0,0).
+          const cdp = await t.ctx.newCDPSession(t.page);
+          const y = tr.barScroll.rect.t + tr.barScroll.rect.h / 2;
+          const x0 = Math.min(tw - 30, tr.barScroll.rect.r - 20);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y }] });
+          for (let i = 1; i <= 10; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 - i * 20, y }] });
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          await t.page.waitForTimeout(300);
+          panned = await t.frame.evaluate(() => document.getElementById('hud-training-bar').scrollLeft);
+          assert.ok(panned > 20, `${tag}: Training bar did not pan on touch drag (scrollLeft ${panned})`);
+        }
+        if (tw === 390) await t.page.screenshot({ path: path.join(OUT_DIR, '13-touch-training-390.png') });
+        evidence.push(`${tag} pause ${tr.hudBtns.find(([id]) => id === 'btn-hud-pause').slice(1).join('x')}${panned ? `, bar pans ${Math.round(panned)}px` : ''}`);
+        await t.ctx.close();
+      }
+      // Mouse/keyboard desktop keeps the compact top row and all three Training buttons.
+      const d = await openFrame({ viewport: { width: 1280, height: 720 } });
+      await d.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('training', 'arguefield'));
+      await d.page.waitForTimeout(700);
+      const dg = await d.frame.evaluate(hudGeom);
+      assert.equal(dg.touch, '0');
+      assert.deepEqual(dg.hudBtns.map(([id]) => id), ['btn-hud-hitboxes', 'btn-hud-reset', 'btn-hud-pause']);
+      assert.ok(dg.hudBtns.every(([, , bh]) => bh < 40), `Desktop HUD buttons should stay compact: ${JSON.stringify(dg.hudBtns)}`);
+      assert.ok(dg.barCtl.every(([, left]) => left >= 0), `Desktop Training bar clipped: ${JSON.stringify(dg.barCtl)}`);
+      assert.deepEqual(dg.issues, [], `Desktop Training overlap ${JSON.stringify(dg.issues)}`);
+      await d.ctx.close();
+      console.log(`PASS: Touch targets >= 44px, no HUD/touch overlap, Training bar on-screen & pannable (${evidence.join('; ')}); desktop unchanged`);
     }
 
     // C. Denied localStorage still plays
