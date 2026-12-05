@@ -2145,6 +2145,79 @@ async function runKeyboardCueBrowserChecks(openFrame) {
   }
 }
 
+// Controller screen rebinds and the tech-feed toggle, driven through the real UI in the sandboxed iframe.
+async function runControllerScreenBrowserChecks(openFrame, gameUrl) {
+  const CTRL_KEY = 'bizarro-melee:v1:save:controller';
+  const SETTINGS_KEY = 'bizarro-melee:v1:save:settings';
+  // Run both checks before failing so one red run reports each regression.
+  const failures = [];
+  const check = async (fn) => { try { await fn(); } catch (err) { failures.push(err); console.log(`FAIL: ${err.message}`); } };
+
+  // 1. Rebinding a key must take it off every other action. Before the fix, binding Jump to J left
+  //    J on Attack too, so one press of J jumped and attacked.
+  await check(async () => {
+    const s = await openFrame();
+    await s.frame.locator('#btn-controller-open').click();
+    const row = (label) => s.frame.locator('#ctrl-rebind-list button', { hasText: label });
+    const rowKey = async (label) => (await row(label).locator('kbd').textContent()).trim();
+    const saved = async () => JSON.parse(await s.frame.evaluate((k) => localStorage.getItem(k), CTRL_KEY) || 'null');
+    const owners = (binds, code) => Object.entries(binds).filter(([, codes]) => (codes || []).includes(code)).map(([a]) => a);
+
+    await row('Jump (X/Y)').click();
+    await s.page.keyboard.press('j');
+    let cfg = await saved();
+    assert.ok(cfg, 'Rebinding a key must save the controller config');
+    assert.deepEqual(cfg.keyBinds.jump, ['KeyJ']);
+    assert.deepEqual(owners(cfg.keyBinds, 'KeyJ'), ['jump'],
+      `J is still bound to more than one action after rebinding Jump to J: ${owners(cfg.keyBinds, 'KeyJ').join(', ')}`);
+    assert.deepEqual(cfg.keyBinds.attack, ['KeyZ'], 'Attack keeps its other default key (Z) once J moves to Jump');
+    assert.equal(await rowKey('Attack (A)'), 'Z', 'The Attack row must stop showing J');
+
+    // An action whose only key is taken swaps to the rebound action's old key instead of keeping a duplicate.
+    await row('Attack (A)').click();
+    await s.page.keyboard.press('o');
+    cfg = await saved();
+    assert.deepEqual(cfg.keyBinds.attack, ['KeyO']);
+    assert.deepEqual(owners(cfg.keyBinds, 'KeyO'), ['attack'], 'O must belong only to Attack');
+    assert.deepEqual(cfg.keyBinds.shortHop, ['KeyZ'], 'Short Hop lost its only key, so it takes Attack\'s old key');
+    assert.equal(await rowKey('Short Hop'), 'Z');
+
+    // The fixed bindings survive a reload.
+    await s.page.reload();
+    await s.page.waitForTimeout(600);
+    s.frame = s.page.frames().find((f) => f.url().startsWith(gameUrl));
+    await s.frame.waitForFunction(() => Boolean(window.__BIZARRO_MELEE__), { timeout: 10000 });
+    await s.frame.locator('#btn-controller-open').click();
+    assert.equal(await rowKey('Jump (X/Y)'), 'J');
+    assert.equal(await rowKey('Attack (A)'), 'O');
+    assert.equal(await rowKey('Short Hop'), 'Z');
+    await s.ctx.close();
+    console.log('PASS: Rebinding a key on the Controller screen removes it from every other action (and swaps a lone key)');
+  });
+
+  // 2. Turning off the tech & combo feed must survive a reload. Before the fix it was never saved.
+  await check(async () => {
+    const s = await openFrame();
+    await s.frame.locator('#btn-controller-open').click();
+    const box = () => s.frame.locator('#inp-tech-feed');
+    assert.equal(await box().isChecked(), true, 'Tech feed starts on');
+    await box().click();
+    assert.equal(await box().isChecked(), false);
+    const savedSettings = JSON.parse(await s.frame.evaluate((k) => localStorage.getItem(k), SETTINGS_KEY) || 'null');
+    assert.equal(savedSettings?.techFeed, false, 'Turning the tech feed off must save it');
+    await s.page.reload();
+    await s.page.waitForTimeout(600);
+    s.frame = s.page.frames().find((f) => f.url().startsWith(gameUrl));
+    await s.frame.waitForFunction(() => Boolean(window.__BIZARRO_MELEE__), { timeout: 10000 });
+    await s.frame.locator('#btn-controller-open').click();
+    // The checkbox is redrawn from the live in-game setting each time this screen opens.
+    assert.equal(await box().isChecked(), false, 'Tech feed turned itself back on after a reload');
+    await s.ctx.close();
+    console.log('PASS: Tech & combo feed setting is saved and restored on reload');
+  });
+  if (failures.length) throw failures[0];
+}
+
 function loadPlaywright() {
   const candidates = [
     process.env.PLAYWRIGHT_MODULE,
@@ -2267,6 +2340,8 @@ async function runBrowserProof() {
   }
 
   try {
+    await runControllerScreenBrowserChecks(openFrame, gameUrl);
+
     // A. Desktop 1280x720 flow: Title -> CSS (28 fighters) -> Match -> Controls -> Pause -> Training Hitboxes
     const desk = await openFrame();
     await desk.page.waitForTimeout(500);
