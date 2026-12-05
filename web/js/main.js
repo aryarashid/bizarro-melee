@@ -166,6 +166,14 @@ function persistSettings() {
   dpad.saveData(settingsSnapshot(), 'settings');
 }
 
+function syncVolumeReadout(kind, val) {
+  const pct = `${Math.round(Math.max(0, Math.min(1, Number(val) || 0)) * 100)}%`;
+  const inp = $(kind === 'sfx' ? 'inp-sfx-vol' : 'inp-music-vol');
+  const lbl = $(kind === 'sfx' ? 'lbl-sfx-vol' : 'lbl-music-vol');
+  if (inp) inp.setAttribute('aria-valuetext', pct);
+  if (lbl) lbl.textContent = pct;
+}
+
 // Applies the valid fields of a settings object (a save, or the changes a player made during boot).
 function applySettings(s) {
   if (!s || typeof s !== 'object' || Array.isArray(s)) return;
@@ -182,10 +190,12 @@ function applySettings(s) {
   if (Number.isFinite(s.sfx) && s.sfx >= 0 && s.sfx <= 1) {
     sound.setSfxVolume(s.sfx);
     $('inp-sfx-vol').value = String(s.sfx);
+    syncVolumeReadout('sfx', s.sfx);
   }
   if (Number.isFinite(s.music) && s.music >= 0 && s.music <= 1) {
     sound.setMusicVolume(s.music);
     $('inp-music-vol').value = String(s.music);
+    syncVolumeReadout('music', s.music);
   }
   if (typeof s.use3D === 'boolean') { app.use3D = s.use3D; syncGraphicsMode(); }
   if (typeof s.hitboxes === 'boolean') {
@@ -263,7 +273,10 @@ function syncGraphicsMode() {
   renderer3d.setEnabled(active3D);
   document.body.dataset.gfx = active3D ? '3d' : '2d';
   if ($('inp-3d')) $('inp-3d').checked = active3D;
-  if ($('btn-pause-3d')) $('btn-pause-3d').textContent = `Graphics: ${active3D ? '3D WebGL' : '2D Classic'}`;
+  if ($('btn-pause-3d')) {
+    $('btn-pause-3d').textContent = `Graphics: ${active3D ? '3D WebGL' : '2D Classic'}`;
+    $('btn-pause-3d').setAttribute('aria-pressed', String(active3D));
+  }
 }
 
 function setLayoutAttr() {
@@ -286,12 +299,28 @@ function resetClassicRun() {
   app.classicGauntlet = buildClassicGauntlet(app.ports[0].fighterId);
 }
 
-function setBioOverlayOpen(open) {
+function setBioOverlayOpen(open, { focus = false } = {}) {
   const panel = $('css-bio-panel');
   const toggle = $('btn-css-bio-toggle');
-  const next = Boolean(open);
+  const gridWrap = $('css-grid-wrap');
+  const closeBtn = $('btn-css-bio-close');
+  const toggleVisible = Boolean(toggle && toggle.offsetParent !== null);
+  const next = Boolean(open && toggleVisible);
+  const hadRing = Boolean(app.padFocusEl);
   panel?.classList.toggle('bio-open', next);
   if (toggle) toggle.setAttribute('aria-expanded', String(next));
+  if (gridWrap) {
+    gridWrap.inert = next;
+    if (next) gridWrap.setAttribute('aria-hidden', 'true');
+    else gridWrap.removeAttribute('aria-hidden');
+  }
+  if (focus) {
+    const target = next ? closeBtn : toggle;
+    if (target) {
+      if (hadRing || input.getInputMode?.() === 'gamepad') setPadFocus(target);
+      else try { target.focus({ preventScroll: true }); } catch {}
+    }
+  }
 }
 
 function getTabbableInScreen(root) {
@@ -373,10 +402,11 @@ function showScreen(name) {
   }
 
   const prevRoot = SCREEN_EL_MAP[prevScreen] ? $(SCREEN_EL_MAP[prevScreen]) : null;
-  const returningFromModal = Boolean(prevRoot?.classList.contains('screen-modal'));
+  const returningToParent = Boolean(prevRoot?.classList.contains('screen-modal'))
+    || (prevScreen === 'css' && name === 'title');
   if (name !== 'match') {
     const list = getFocusableInActiveScreen();
-    const saved = returningFromModal ? app.returnFocusByScreen[name] : null;
+    const saved = returningToParent ? app.returnFocusByScreen[name] : null;
     let target = (saved && list.includes(saved)) ? saved : null;
     if (target) delete app.returnFocusByScreen[name];
     if (!target) {
@@ -497,6 +527,7 @@ function buildCssGrid() {
     const c = document.createElement('canvas');
     c.width = 128;
     c.height = 128;
+    c.setAttribute('aria-hidden', 'true');
     renderer2d.drawPortrait(c, def, 0);
     btn.appendChild(c);
 
@@ -760,6 +791,7 @@ function syncCssSelection() {
 
     const c = document.createElement('canvas');
     c.width = 64; c.height = 64;
+    c.setAttribute('aria-hidden', 'true');
     renderer2d.drawPortrait(c, def, p.paletteIndex);
 
     const info = document.createElement('div');
@@ -928,6 +960,7 @@ function buildStageGrid(filterCat = 'all') {
     const thumb = document.createElement('canvas');
     thumb.width = 240;
     thumb.height = 120;
+    thumb.setAttribute('aria-hidden', 'true');
     drawStageThumb(thumb, st);
     sw.appendChild(thumb);
 
@@ -1210,6 +1243,7 @@ function buildMatchHud(match) {
 
     const c = document.createElement('canvas');
     c.width = 60; c.height = 60;
+    c.setAttribute('aria-hidden', 'true');
     renderer2d.drawPortrait(c, f.def, f.paletteIndex);
 
     const meta = document.createElement('div');
@@ -1369,6 +1403,7 @@ function updateMatchHud(match) {
               const rc = document.createElement('canvas');
               rc.width = 96; rc.height = 96;
               rc.className = 'vs-mini-canvas';
+              rc.setAttribute('aria-hidden', 'true');
               renderer2d.drawPortrait(rc, rv.def, rv.paletteIndex);
               row.appendChild(rc);
             }
@@ -1763,6 +1798,7 @@ function openResults(match, abortReason = null) {
     head.className = 'result-card-head';
     const pc = document.createElement('canvas');
     pc.width = 96; pc.height = 96;
+    pc.setAttribute('aria-hidden', 'true');
     renderer2d.drawPortrait(pc, f.def, f.paletteIndex);
     const titleWrap = document.createElement('div');
     titleWrap.className = 'result-card-title';
@@ -1908,6 +1944,13 @@ const REBIND_ACTIONS = [
 
 const PAD_REBINDABLE = new Set(['attack', 'special', 'jump', 'shield', 'grab', 'taunt']);
 
+const REBIND_TITLE_BY_ACTION = Object.fromEntries(REBIND_ACTIONS);
+
+function announceRebindStatus(msg) {
+  const el = $('ctrl-rebind-status');
+  if (el) el.textContent = msg;
+}
+
 function syncControllerScreen() {
   app.lastTesterTabsKey = '';
   renderControllerPadTabs(input.getControllerDiagnostics?.().connectedPads || []);
@@ -1916,8 +1959,12 @@ function syncControllerScreen() {
   if ($('inp-tap-jump')) $('inp-tap-jump').checked = cfg.tapJump !== false;
   if ($('inp-z-jump')) $('inp-z-jump').checked = Boolean(cfg.zJump);
   if ($('sel-cstick-mode')) $('sel-cstick-mode').value = cfg.cStickMode || 'smash';
-  if ($('inp-deadzone')) $('inp-deadzone').value = String(cfg.deadzone ?? 0.18);
-  if ($('lbl-deadzone')) $('lbl-deadzone').textContent = Number(cfg.deadzone ?? 0.18).toFixed(2);
+  const dzStr = Number(cfg.deadzone ?? 0.18).toFixed(2);
+  if ($('inp-deadzone')) {
+    $('inp-deadzone').value = String(cfg.deadzone ?? 0.18);
+    $('inp-deadzone').setAttribute('aria-valuetext', dzStr);
+  }
+  if ($('lbl-deadzone')) $('lbl-deadzone').textContent = dzStr;
   if ($('inp-tech-feed')) $('inp-tech-feed').checked = app.techFeedEnabled;
 
   const list = $('ctrl-rebind-list');
@@ -1934,7 +1981,9 @@ function syncControllerScreen() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.dataset.rebindAction = act;
-    btn.className = app.rebindAction === act ? 'rebind-btn listening' : 'rebind-btn';
+    const listening = app.rebindAction === act;
+    btn.className = listening ? 'rebind-btn listening' : 'rebind-btn';
+    btn.setAttribute('aria-pressed', String(listening));
     const left = document.createElement('span'); left.textContent = title;
     const right = document.createElement('kbd');
     const keys = cfg.keyBinds?.[act];
@@ -1942,14 +1991,20 @@ function syncControllerScreen() {
     const pBind = cfg.padBinds?.[act];
     const effectivePad = (Array.isArray(pBind) && pBind.length) ? pBind : (PAD_REBINDABLE.has(act) ? defaultPad[act] : null);
     const padTag = Array.isArray(effectivePad) && effectivePad.length ? ` / B${effectivePad[0]}` : '';
-    if (app.rebindAction === act) {
+    if (listening) {
       right.textContent = PAD_REBINDABLE.has(act) ? 'Press key or btn...' : 'Press key...';
     } else {
       right.textContent = `${displayKey}${padTag}`;
     }
     btn.append(left, right);
     btn.addEventListener('click', () => {
-      app.rebindAction = app.rebindAction === act ? null : act;
+      const nextAct = app.rebindAction === act ? null : act;
+      app.rebindAction = nextAct;
+      announceRebindStatus(
+        nextAct
+          ? `Listening for ${title}. ${PAD_REBINDABLE.has(act) ? 'Press a key or controller button' : 'Press a key'}, or Escape to cancel.`
+          : `Cancelled rebinding ${title}.`
+      );
       input.syncMenuButtons?.();
       syncControllerScreen();
     });
@@ -2096,7 +2151,7 @@ function getFocusableInActiveScreen() {
   if (!root || root.hidden) return [];
   const all = root.querySelectorAll('button, select, input[type="checkbox"], input[type="range"]');
   return Array.from(all).filter((el) => {
-    if (el.disabled || el.hidden) return false;
+    if (el.disabled || el.hidden || el.closest('[hidden]') || el.closest('[inert]')) return false;
     if (el.offsetParent === null) return false;
     const rect = el.getBoundingClientRect();
     return rect.width > 4 && rect.height > 4;
@@ -2130,9 +2185,16 @@ function setPadFocus(el) {
 function focusDefaultForScreen(screenName = app.screen) {
   const root = getActiveScreenEl();
   if (!root) return null;
+  const list = getFocusableInActiveScreen();
+  if (screenName === 'css' && $('css-bio-panel')?.classList.contains('bio-open')) {
+    const bioClose = $('btn-css-bio-close');
+    if (bioClose && list.includes(bioClose)) {
+      setPadFocus(bioClose);
+      return bioClose;
+    }
+  }
   const sel = SCREEN_DEFAULT_FOCUS[screenName];
   const candidate = sel ? root.querySelector(sel) : null;
-  const list = getFocusableInActiveScreen();
   const target = (candidate && list.includes(candidate)) ? candidate : list[0];
   if (target) setPadFocus(target);
   return target || null;
@@ -2261,6 +2323,7 @@ function handleGamepadMenus() {
     if (PAD_REBINDABLE.has(act)) {
       const pressedBtn = nav.rawPressedByPort?.[app.testerPadPort]?.[0] ?? nav.rawPressedByPort?.[0]?.[0] ?? nav.rawPressed[0];
       changeController(() => input.rebindPadButton(act, pressedBtn));
+      announceRebindStatus(`${REBIND_TITLE_BY_ACTION[act] || act} bound to button B${pressedBtn}.`);
       sound.playUi('select');
     }
     app.rebindAction = null;
@@ -2368,12 +2431,17 @@ function handleGamepadMenus() {
         continue;
       }
 
-      if (act.back) {
-        if ($('css-bio-panel')?.classList.contains('bio-open')) {
-          setBioOverlayOpen(false);
+      if ($('css-bio-panel')?.classList.contains('bio-open')) {
+        if (act.back || act.confirm) {
+          setBioOverlayOpen(false, { focus: true });
           sound.playUi('back');
-          continue;
+        } else if (act.up || act.down) {
+          $('css-bio-panel').scrollBy({ top: act.down ? 64 : -64 });
         }
+        continue;
+      }
+
+      if (act.back) {
         if (cur.locked) {
           cur.locked = false;
           sound.playUi('back');
@@ -2459,9 +2527,7 @@ function handleGamepadMenus() {
   if (nav.back) {
     sound.unlock();
     if (app.screen === 'css' && $('css-bio-panel')?.classList.contains('bio-open')) {
-      setBioOverlayOpen(false);
-      const toggle = $('btn-css-bio-toggle');
-      if (toggle) setPadFocus(toggle);
+      setBioOverlayOpen(false, { focus: true });
       sound.playUi('back');
       return;
     }
@@ -2469,6 +2535,22 @@ function handleGamepadMenus() {
     if (app.screen === 'results') { $('btn-results-title')?.click(); return; }
     const backSel = SCREEN_BACK_BTN[app.screen];
     if (backSel) { $(backSel.slice(1))?.click(); return; }
+  }
+
+  if (app.screen === 'css' && $('css-bio-panel')?.classList.contains('bio-open')) {
+    if (nav.up || nav.down) {
+      $('css-bio-panel').scrollBy({ top: nav.down ? 64 : -64 });
+      return;
+    }
+    if (nav.confirm) {
+      sound.unlock();
+      const target = (app.padFocusEl && getFocusableInActiveScreen().includes(app.padFocusEl))
+        ? app.padFocusEl
+        : $('btn-css-bio-close');
+      if (target) target.click();
+      return;
+    }
+    if (nav.left || nav.right) return;
   }
 
   if (nav.start) {
@@ -2481,7 +2563,7 @@ function handleGamepadMenus() {
     }
     if (app.screen === 'results') { $('btn-results-rematch')?.click(); return; }
     if (app.screen === 'title') {
-      (app.padFocusEl && app.padFocusEl.tagName === 'BUTTON' ? app.padFocusEl : $('btn-quick-fight'))?.click();
+      $('btn-quick-fight')?.click();
       return;
     }
   }
@@ -2935,6 +3017,7 @@ function wireUi() {
   $('btn-controller-reset').addEventListener('click', () => {
     app.rebindAction = null;
     changeController(() => input.resetConfig());
+    announceRebindStatus('Controller bindings reset to defaults.');
     syncControllerScreen();
   });
   $('sel-pad-profile')?.addEventListener('change', (e) => {
@@ -2946,7 +3029,9 @@ function wireUi() {
   $('sel-cstick-mode').addEventListener('change', (e) => { const cStickMode = e.target.value; changeController(() => input.setConfig({ cStickMode })); });
   $('inp-deadzone').addEventListener('input', (e) => {
     const v = Number(e.target.value);
-    $('lbl-deadzone').textContent = v.toFixed(2);
+    const dzStr = v.toFixed(2);
+    $('lbl-deadzone').textContent = dzStr;
+    e.target.setAttribute('aria-valuetext', dzStr);
     changeController(() => input.setConfig({ deadzone: v }));
   });
   $('inp-tech-feed').addEventListener('change', (e) => { app.techFeedEnabled = e.target.checked; persistSettings(); });
@@ -2958,6 +3043,9 @@ function wireUi() {
       if (e.code !== 'Escape') {
         const code = e.code;
         changeController(() => input.rebindKey(finishedAct, code));
+        announceRebindStatus(`${REBIND_TITLE_BY_ACTION[finishedAct] || finishedAct} bound to ${code.replace('Key', '')}.`);
+      } else {
+        announceRebindStatus(`Cancelled rebinding ${REBIND_TITLE_BY_ACTION[finishedAct] || finishedAct}.`);
       }
       app.rebindAction = null;
       syncControllerScreen();
@@ -2989,7 +3077,11 @@ function wireUi() {
   $('btn-pause-mute').addEventListener('click', toggleMute);
   $('btn-css-bio-toggle')?.addEventListener('click', () => {
     sound.playUi('move');
-    setBioOverlayOpen(!$('css-bio-panel')?.classList.contains('bio-open'));
+    setBioOverlayOpen(!$('css-bio-panel')?.classList.contains('bio-open'), { focus: true });
+  });
+  $('btn-css-bio-close')?.addEventListener('click', () => {
+    sound.playUi('back');
+    setBioOverlayOpen(false, { focus: true });
   });
 
   const toggle3D = () => {
@@ -3228,8 +3320,18 @@ function wireUi() {
     sound.playUi('back');
     showScreen(app.onlineMenuOpen || app.match?.status === 'paused' || app.prevScreen === 'pause' ? 'pause' : 'title');
   });
-  $('inp-sfx-vol').addEventListener('input', (e) => { sound.setSfxVolume(Number(e.target.value)); persistSettings(); });
-  $('inp-music-vol').addEventListener('input', (e) => { sound.setMusicVolume(Number(e.target.value)); persistSettings(); });
+  $('inp-sfx-vol').addEventListener('input', (e) => {
+    const v = Number(e.target.value);
+    sound.setSfxVolume(v);
+    syncVolumeReadout('sfx', v);
+    persistSettings();
+  });
+  $('inp-music-vol').addEventListener('input', (e) => {
+    const v = Number(e.target.value);
+    sound.setMusicVolume(v);
+    syncVolumeReadout('music', v);
+    persistSettings();
+  });
   $('inp-mute').addEventListener('change', (e) => { sound.setMuted(e.target.checked); syncMuteUi(e.target.checked); persistSettings(); });
   $('inp-hitboxes').addEventListener('change', (e) => {
     app.hitboxesVisible = e.target.checked;
@@ -3265,8 +3367,14 @@ function wireUi() {
     }
     syncHitboxLabels();
   };
-  $('btn-hud-hitboxes').addEventListener('click', toggleHitboxes);
-  $('btn-hud-reset').addEventListener('click', resetTrainingPositions);
+  $('btn-hud-hitboxes').addEventListener('click', () => {
+    toggleHitboxes();
+    if (app.screen === 'match') returnFocusToArena();
+  });
+  $('btn-hud-reset').addEventListener('click', () => {
+    resetTrainingPositions();
+    if (app.screen === 'match') returnFocusToArena();
+  });
 
   $('btn-pause-resume').addEventListener('click', () => togglePause(false));
   $('btn-pause-restart').addEventListener('click', () => {
@@ -3398,6 +3506,9 @@ function wireUi() {
   window.addEventListener('resize', () => {
     const prevLayout = document.body.dataset.layout;
     setLayoutAttr();
+    if ($('css-bio-panel')?.classList.contains('bio-open') && $('btn-css-bio-toggle')?.offsetParent === null) {
+      setBioOverlayOpen(false);
+    }
     if (prevLayout && prevLayout !== document.body.dataset.layout && app.screen === 'match' && !app.onlineMatchActive) {
       togglePause(true);
     }

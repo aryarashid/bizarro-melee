@@ -3604,6 +3604,280 @@ async function runBrowserProof() {
       console.log(`PASS: Wave-4 responsive CSS/VS-Splash/Controller (${wave4Evidence.join('; ')}), 4P badge contrast >= 4.5:1 (min ${Math.min(...badgeContrasts.map((b) => b.ratio))}:1), modal focus trap/restore & ARIA semantics verified`);
     }
 
+    // B7. Wave-5 responsive, forced-colors, focus containment & ARIA regressions:
+    //     1) 320x568 touch portrait: Stage/Controller modals have 0 horizontal overflow, touch stick & >=44px
+    //        buttons have 0 overlap, and 4P Results stat cards are never crushed (<100px).
+    //     2) 400% zoom (320x256): 4P Teams CSS scrolls cleanly with visible fighter grid (>=120px).
+    //     3) 200% text scaling (1280x720 @ 32px root): Title footer wraps inside card (0 clipping) and
+    //        Results stat cards stay readable (>=100px).
+    //     4) Forced-colors (Windows High Contrast): menus/HUD cards stay opaque over 3D canvas, title text
+    //        is visible, active port tabs are distinct, and bio stat bars remain visible.
+    //     5) Narrow CSS Bio overlay locks occluded #css-grid-wrap with inert/aria-hidden, focuses Close,
+    //        blocks Tab/Arrow leak, restores focus on Close/Escape, and auto-closes on desktop resize.
+    //     6) Training Lab HUD buttons (#btn-hud-hitboxes, #btn-hud-reset) return focus to arena so Space
+    //        jumps instead of re-toggling hitboxes; Title->CSS->Back restores focus; Pause 3D toggle,
+    //        rebind buttons/live region, volume sliders, online status & decorative canvases expose ARIA.
+    {
+      // 1) 320x568 touch portrait
+      const p320 = await openFrame({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true });
+      await p320.frame.evaluate(() => window.__BIZARRO_MELEE__.openScreen('stage'));
+      await p320.page.waitForTimeout(100);
+      const st320 = await p320.frame.evaluate(() => {
+        const card = document.querySelector('#screen-stage .modal-card');
+        const btn = document.getElementById('btn-stage-random').getBoundingClientRect();
+        return { overflowPx: card.scrollWidth - card.clientWidth, btnRight: Math.round(btn.right) };
+      });
+      assert.ok(st320.overflowPx <= 1 && st320.btnRight <= 320, `320x568 Stage modal overflows: ${JSON.stringify(st320)}`);
+
+      await p320.frame.evaluate(() => window.__BIZARRO_MELEE__.openScreen('controller'));
+      await p320.page.waitForTimeout(100);
+      const ctrl320 = await p320.frame.evaluate(() => {
+        const card = document.querySelector('#screen-controller .modal-card');
+        const btn = document.getElementById('btn-controller-reset').getBoundingClientRect();
+        const clips = [...document.querySelectorAll('.rebind-btn')].filter((b) => b.scrollWidth > b.clientWidth + 1).length;
+        return { overflowPx: card.scrollWidth - card.clientWidth, btnRight: Math.round(btn.right), clips };
+      });
+      assert.ok(ctrl320.overflowPx <= 1 && ctrl320.btnRight <= 320 && ctrl320.clips === 0,
+        `320x568 Controller modal overflows or clips rebinds: ${JSON.stringify(ctrl320)}`);
+
+      await p320.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.setTeamBattle(false, 4);
+        window.__BIZARRO_MELEE__.startMode('vs-stock', 'final-obligation');
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'playing'; m.introTimer = 0; }
+      });
+      await p320.page.waitForTimeout(180);
+      const touch320 = await p320.frame.evaluate(() => {
+        const stick = document.getElementById('touch-stick-zone').getBoundingClientRect();
+        const btns = [...document.querySelectorAll('.touch-btn')].map((b) => {
+          const r = b.getBoundingClientRect();
+          return { lbl: b.textContent.trim(), l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height };
+        });
+        const stickOverlaps = btns.filter((b) => b.l < stick.right && b.r > stick.left && b.t < stick.bottom && b.b > stick.top).map((b) => b.lbl);
+        const btnOverlaps = [];
+        for (let i = 0; i < btns.length; i++) {
+          for (let j = i + 1; j < btns.length; j++) {
+            const a = btns[i], b = btns[j];
+            if (a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t) btnOverlaps.push(`${a.lbl}/${b.lbl}`);
+          }
+        }
+        return {
+          gap: Math.round(Math.min(...btns.map((b) => b.l)) - stick.right),
+          minSize: Math.round(Math.min(...btns.map((b) => Math.min(b.w, b.h)))),
+          stickOverlaps,
+          btnOverlaps,
+        };
+      });
+      assert.deepEqual(touch320.stickOverlaps, [], `320x568 touch stick overlaps buttons: ${JSON.stringify(touch320)}`);
+      assert.deepEqual(touch320.btnOverlaps, [], `320x568 touch buttons overlap each other: ${JSON.stringify(touch320)}`);
+      assert.ok(touch320.minSize >= 44 && touch320.gap >= 8, `320x568 touch targets/gap invalid: ${JSON.stringify(touch320)}`);
+
+      await p320.frame.evaluate(() => {
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        m.status = 'ended'; m.winnerPort = 0; m.endTimer = 1;
+      });
+      await p320.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'results', { timeout: 3000 });
+      const res320 = await p320.frame.evaluate(() => ({
+        cardsH: Math.round(document.getElementById('results-cards').getBoundingClientRect().height),
+        actionsBottom: Math.round(document.querySelector('.results-actions').getBoundingClientRect().bottom),
+      }));
+      assert.ok(res320.cardsH >= 100 && res320.actionsBottom <= 568, `320x568 4P Results crushed/clipped: ${JSON.stringify(res320)}`);
+      await p320.ctx.close();
+
+      // 2) 400% zoom (320x256) 4P Teams CSS
+      const z400 = await openFrame({ viewport: { width: 320, height: 256 } });
+      await z400.frame.click('#btn-vs-mode');
+      await z400.page.waitForTimeout(150);
+      await z400.frame.evaluate(() => window.__BIZARRO_MELEE__.setTeamBattle(true, 4));
+      await z400.page.waitForTimeout(150);
+      const css400 = await z400.frame.evaluate(() => ({
+        gridH: Math.round(document.getElementById('css-grid').getBoundingClientRect().height),
+        overflowY: getComputedStyle(document.getElementById('screen-css')).overflowY,
+      }));
+      assert.ok(css400.gridH >= 120 && css400.overflowY === 'auto', `320x256 (400% zoom) CSS grid collapsed: ${JSON.stringify(css400)}`);
+      await z400.ctx.close();
+
+      // 3) 200% text scaling (1280x720 @ 32px root) Title + Results
+      const t200 = await openFrame({ viewport: { width: 1280, height: 720 } });
+      await t200.frame.addStyleTag({ content: 'html { font-size: 32px !important; }' });
+      await t200.page.waitForTimeout(100);
+      const title200 = await t200.frame.evaluate(() => {
+        const card = document.querySelector('.title-card');
+        const cr = card.getBoundingClientRect();
+        const clipped = [...document.querySelectorAll('.title-footer-actions button')].filter((b) => {
+          const r = b.getBoundingClientRect();
+          return r.left < cr.left - 1 || r.right > cr.right + 1;
+        }).length;
+        return { overflowPx: card.scrollWidth - card.clientWidth, clipped };
+      });
+      assert.ok(title200.overflowPx <= 1 && title200.clipped === 0, `200% text scaling Title overflows: ${JSON.stringify(title200)}`);
+      await t200.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.startMode('vs-stock', 'final-obligation');
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        m.status = 'ended'; m.winnerPort = 0; m.endTimer = 1;
+      });
+      await t200.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'results', { timeout: 3000 });
+      const res200H = await t200.frame.evaluate(() => Math.round(document.getElementById('results-cards').getBoundingClientRect().height));
+      assert.ok(res200H >= 100, `200% text scaling Results stat cards crushed (${res200H}px)`);
+      await t200.ctx.close();
+
+      // 4) Forced-colors / Windows High Contrast
+      const fc = await openFrame({ viewport: { width: 1280, height: 720 }, forcedColors: 'active' });
+      const fcTitle = await fc.frame.evaluate(() => ({
+        cardBg: getComputedStyle(document.querySelector('.title-card')).backgroundColor,
+        titleColor: getComputedStyle(document.querySelector('.title-main')).color,
+      }));
+      assert.notEqual(fcTitle.cardBg, 'rgba(0, 0, 0, 0)', `Forced-colors Title card must be opaque (${JSON.stringify(fcTitle)})`);
+      assert.notEqual(fcTitle.titleColor, 'rgba(0, 0, 0, 0)', `Forced-colors Title main text must be visible (${JSON.stringify(fcTitle)})`);
+      await fc.frame.click('#btn-vs-mode');
+      await fc.page.waitForTimeout(120);
+      const fcCss = await fc.frame.evaluate(() => ({
+        screenBg: getComputedStyle(document.getElementById('screen-css')).backgroundColor,
+        activeTabBg: getComputedStyle(document.querySelector('.port-tab.active')).backgroundColor,
+        inactiveTabBg: getComputedStyle(document.querySelector('.port-tab:not(.active)')).backgroundColor,
+        statFillBg: getComputedStyle(document.querySelector('.stat-bar > i')).backgroundColor,
+      }));
+      assert.notEqual(fcCss.screenBg, 'rgba(0, 0, 0, 0)', `Forced-colors CSS screen must be opaque (${JSON.stringify(fcCss)})`);
+      assert.notEqual(fcCss.activeTabBg, fcCss.inactiveTabBg, `Forced-colors active port tab must be distinct (${JSON.stringify(fcCss)})`);
+      assert.notEqual(fcCss.statFillBg, 'rgba(0, 0, 0, 0)', `Forced-colors stat bar fill must be visible (${JSON.stringify(fcCss)})`);
+      await fc.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.startMode('vs-stock', 'final-obligation');
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'playing'; m.introTimer = 0; }
+      });
+      await fc.page.waitForTimeout(120);
+      const fcHudBg = await fc.frame.evaluate(() => getComputedStyle(document.querySelector('.hud-card')).backgroundColor);
+      assert.notEqual(fcHudBg, 'rgba(0, 0, 0, 0)', `Forced-colors HUD card must be opaque (${fcHudBg})`);
+      await fc.ctx.close();
+
+      // 5 & 6) Narrow CSS Bio overlay inert/focus/resize, Title->CSS->Back focus restore, Training HUD focus release & ARIA
+      const w5 = await openFrame({ viewport: { width: 390, height: 844 } });
+      await w5.frame.locator('#btn-vs-mode').focus();
+      await w5.page.keyboard.press('Enter');
+      await w5.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'css', { timeout: 3000 });
+      await w5.frame.click('#btn-css-back');
+      await w5.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'title', { timeout: 3000 });
+      assert.equal(await w5.frame.evaluate(() => document.activeElement?.id), 'btn-vs-mode',
+        'Title -> CSS -> Back must restore focus to #btn-vs-mode');
+
+      await w5.frame.click('#btn-vs-mode');
+      await w5.page.waitForTimeout(120);
+      await w5.frame.click('#btn-css-bio-toggle');
+      await w5.page.waitForTimeout(100);
+      const bioOpenState = await w5.frame.evaluate(() => ({
+        gridInert: Boolean(document.getElementById('css-grid-wrap')?.inert),
+        gridAriaHidden: document.getElementById('css-grid-wrap')?.getAttribute('aria-hidden'),
+        activeId: document.activeElement?.id || '',
+      }));
+      assert.equal(bioOpenState.gridInert, true, 'Bio overlay must set #css-grid-wrap inert');
+      assert.equal(bioOpenState.gridAriaHidden, 'true', 'Bio overlay must set #css-grid-wrap aria-hidden="true"');
+      assert.equal(bioOpenState.activeId, 'btn-css-bio-close', 'Opening Bio overlay must focus Close button');
+      for (let i = 0; i < 8; i++) {
+        await w5.page.keyboard.press('Tab');
+        await w5.page.waitForTimeout(20);
+        assert.equal(await w5.frame.evaluate(() => document.getElementById('css-grid-wrap').contains(document.activeElement)), false,
+          `Tab #${i + 1} leaked into occluded #css-grid-wrap behind Bio overlay`);
+      }
+      await w5.page.keyboard.press('ArrowDown');
+      await w5.page.waitForTimeout(60);
+      assert.equal(await w5.frame.evaluate(() => document.getElementById('css-grid-wrap').contains(document.activeElement)), false,
+        'ArrowDown leaked into occluded #css-grid-wrap behind Bio overlay');
+      await w5.frame.click('#btn-css-bio-close');
+      await w5.page.waitForTimeout(80);
+      assert.equal(await w5.frame.evaluate(() => Boolean(document.getElementById('css-grid-wrap')?.inert)), false,
+        'Closing Bio overlay must clear #css-grid-wrap inert');
+      assert.equal(await w5.frame.evaluate(() => document.activeElement?.id), 'btn-css-bio-toggle',
+        'Closing Bio overlay must restore focus to toggle button');
+
+      // Clicking non-focusable text inside open Bio overlay then pressing Enter must close Bio, NOT exit CSS to Title
+      await w5.frame.click('#btn-css-bio-toggle');
+      await w5.page.waitForTimeout(80);
+      await w5.frame.click('#bio-desc');
+      await w5.page.waitForTimeout(40);
+      await w5.page.keyboard.press('Enter');
+      await w5.page.waitForTimeout(100);
+      assert.equal(await w5.frame.evaluate(() => window.__BIZARRO_MELEE__.getState().screen), 'css',
+        'Pressing Enter after clicking text inside Bio overlay must stay on CSS');
+      assert.equal(await w5.frame.evaluate(() => document.getElementById('css-bio-panel')?.classList.contains('bio-open')), false,
+        'Pressing Enter after clicking text inside Bio overlay must close Bio overlay');
+
+      // Re-open Bio overlay and resize to desktop -> must auto-close and clear inert
+      await w5.frame.click('#btn-css-bio-toggle');
+      await w5.page.waitForTimeout(80);
+      await w5.page.setViewportSize({ width: 1280, height: 720 });
+      await w5.page.waitForTimeout(150);
+      assert.equal(await w5.frame.evaluate(() => Boolean(document.getElementById('css-grid-wrap')?.inert)), false,
+        'Resizing to desktop must close Bio overlay and clear #css-grid-wrap inert');
+
+      // Training Lab HUD buttons return focus to arena so Space does not re-toggle Hitboxes
+      await w5.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.startMode('training', 'arguefield');
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'playing'; m.introTimer = 0; }
+      });
+      await w5.page.waitForTimeout(150);
+      await w5.frame.click('#btn-hud-hitboxes');
+      await w5.page.waitForTimeout(60);
+      const hbAfterClick = await w5.frame.locator('#btn-hud-hitboxes').textContent();
+      assert.equal(await w5.frame.evaluate(() => document.activeElement?.tagName), 'BODY',
+        'Clicking #btn-hud-hitboxes must return focus to arena');
+      await w5.page.keyboard.press('Space');
+      await w5.page.waitForTimeout(60);
+      assert.equal(await w5.frame.locator('#btn-hud-hitboxes').textContent(), hbAfterClick,
+        'Space jump after clicking #btn-hud-hitboxes must not re-toggle hitboxes');
+      await w5.frame.click('#btn-hud-reset');
+      await w5.page.waitForTimeout(60);
+      assert.equal(await w5.frame.evaluate(() => document.activeElement?.tagName), 'BODY',
+        'Clicking #btn-hud-reset must return focus to arena');
+
+      // ARIA semantics: Pause 3D toggle, rebind aria-pressed + live status, volume aria-valuetext, online status, decorative canvases
+      await w5.frame.click('#btn-hud-pause');
+      await w5.page.waitForTimeout(80);
+      const hasWebGl = await w5.frame.evaluate(() => window.__BIZARRO_MELEE__.getState().gfx === '3d');
+      const p3dBefore = await w5.frame.locator('#btn-pause-3d').getAttribute('aria-pressed');
+      await w5.frame.click('#btn-pause-3d');
+      const p3dAfter = await w5.frame.locator('#btn-pause-3d').getAttribute('aria-pressed');
+      if (hasWebGl) {
+        assert.ok((p3dBefore === 'true' && p3dAfter === 'false') || (p3dBefore === 'false' && p3dAfter === 'true'),
+          `#btn-pause-3d aria-pressed must toggle when 3D WebGL is available (${p3dBefore} -> ${p3dAfter})`);
+      } else {
+        assert.equal(p3dBefore, 'false', '#btn-pause-3d must report aria-pressed="false" in 2D-only fallback');
+        assert.equal(p3dAfter, 'false', '#btn-pause-3d must remain aria-pressed="false" in 2D-only fallback');
+      }
+
+      await w5.frame.click('#btn-pause-controller');
+      await w5.page.waitForTimeout(80);
+      await w5.frame.click('.rebind-btn[data-rebind-action="attack"]');
+      await w5.page.waitForTimeout(60);
+      assert.equal(await w5.frame.locator('.rebind-btn[data-rebind-action="attack"]').getAttribute('aria-pressed'), 'true',
+        'Listening rebind button must expose aria-pressed="true"');
+      assert.ok((await w5.frame.locator('#ctrl-rebind-status').textContent()).includes('Listening for Attack'),
+        'Rebind live region must announce listening state');
+      await w5.page.keyboard.press('Escape');
+      await w5.page.waitForTimeout(60);
+      assert.equal(await w5.frame.locator('.rebind-btn[data-rebind-action="attack"]').getAttribute('aria-pressed'), 'false',
+        'Cancelled rebind button must reset aria-pressed="false"');
+
+      const w5Aria = await w5.frame.evaluate(() => ({
+        sfxVt: document.getElementById('inp-sfx-vol')?.getAttribute('aria-valuetext'),
+        sfxLbl: document.getElementById('lbl-sfx-vol')?.textContent,
+        musicVt: document.getElementById('inp-music-vol')?.getAttribute('aria-valuetext'),
+        onlineRole: document.getElementById('online-status')?.getAttribute('role'),
+        onlineLive: document.getElementById('online-status')?.getAttribute('aria-live'),
+        bioHidden: document.getElementById('bio-portrait')?.getAttribute('aria-hidden'),
+        tileHidden: document.querySelector('#css-grid canvas')?.getAttribute('aria-hidden'),
+      }));
+      assert.ok(w5Aria.sfxVt?.endsWith('%') && w5Aria.sfxLbl === w5Aria.sfxVt && w5Aria.musicVt?.endsWith('%'),
+        `Volume sliders missing percentage aria-valuetext/readout: ${JSON.stringify(w5Aria)}`);
+      assert.equal(w5Aria.onlineRole, 'status', '#online-status missing role="status"');
+      assert.equal(w5Aria.onlineLive, 'polite', '#online-status missing aria-live="polite"');
+      assert.equal(w5Aria.bioHidden, 'true', '#bio-portrait missing aria-hidden="true"');
+      assert.equal(w5Aria.tileHidden, 'true', 'CSS tile portrait canvas missing aria-hidden="true"');
+      await w5.ctx.close();
+
+      console.log(`PASS: Wave-5 QA verified (320px portrait touch gap=${touch320.gap}px & Results ${res320.cardsH}px; 400% zoom CSS ${css400.gridH}px; 200% text Title 0px overflow & Results ${res200H}px; forced-colors opaque/distinct; Bio overlay inert/focus; Training HUD focus release; CSS->Title focus restore & ARIA)`);
+    }
+
     // C. Denied localStorage still plays
     const noStore = await openFrame({}, true, false);
     await noStore.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
