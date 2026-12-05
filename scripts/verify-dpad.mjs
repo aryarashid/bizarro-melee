@@ -2024,6 +2024,77 @@ async function runBrowserProof() {
     assert.equal(kbBack, 'title', `Keyboard Escape on CSS should return to Title, got "${kbBack}"`);
     console.log('PASS: Keyboard menu navigation (Arrows + Enter + Escape) verified');
 
+    // Tab + arrows share one focus: the gold menu ring and browser focus stay on the same control,
+    // and Enter activates that control (not a different one Tab left focused).
+    {
+      const kf = await openFrame();
+      const focusState = () => kf.frame.evaluate(() => {
+        const rings = Array.from(document.querySelectorAll('.pad-focus'));
+        const a = document.activeElement;
+        return {
+          screen: window.__BIZARRO_MELEE__.getState().screen,
+          mode: window.__BIZARRO_MELEE__.getState().mode,
+          rings: rings.map((el) => el.id),
+          active: a && a !== document.body ? a.id : '',
+        };
+      });
+      const press = async (key) => { await kf.page.keyboard.press(key); await kf.page.waitForTimeout(110); return focusState(); };
+      const assertOneFocus = (s, step) => {
+        assert.equal(s.rings.length, 1, `${step}: expected exactly one menu ring, got ${JSON.stringify(s.rings)}`);
+        assert.equal(s.active, s.rings[0], `${step}: browser focus (${s.active || 'body'}) must be on the ringed control (${s.rings[0]})`);
+      };
+
+      await kf.frame.locator('.game-title').click();
+      await kf.page.waitForTimeout(60);
+      let s = await focusState();
+      for (let i = 0; i < 12 && s.active !== 'btn-vs-mode'; i++) s = await press('Tab');
+      assert.equal(s.active, 'btn-vs-mode', 'Tab should reach the VS Mode button');
+      s = await press('ArrowDown');
+      s = await press('ArrowDown');
+      assertOneFocus(s, 'Title Tab -> Down -> Down');
+      assert.notEqual(s.rings[0], 'btn-vs-mode', 'Arrow keys should move off VS Mode');
+      s = await press('Tab');
+      assertOneFocus(s, 'Title arrows -> Tab');
+      s = await press('ArrowUp');
+      assertOneFocus(s, 'Title Tab -> Up');
+      assert.equal(s.rings[0], 'btn-targets', `Expected ring on Break the Targets at 1280x720, got ${s.rings[0]}`);
+      s = await press('Enter');
+      assert.equal(s.screen, 'css', 'Enter should open Character Select');
+      assert.equal(s.mode, 'targets', `Enter must open the ringed mode (Break the Targets), got "${s.mode}"`);
+
+      // Mouse-click Pause leaves browser focus on the HUD button behind the menu. Arrows + Enter must still work.
+      await kf.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
+      await kf.page.waitForTimeout(1500);
+      await kf.frame.locator('#btn-hud-pause').click();
+      await kf.page.waitForTimeout(200);
+      s = await focusState();
+      assert.equal(s.screen, 'pause', 'HUD Pause click should open the pause menu');
+      s = await press('ArrowDown');
+      assertOneFocus(s, 'Pause (after mouse click) -> Down');
+      assert.equal(s.rings[0], 'btn-pause-restart', `Down from Resume should ring Restart, got ${s.rings[0]}`);
+      s = await press('Enter');
+      assert.equal(s.screen, 'match', `Enter on ringed Restart Match must restart, but screen is "${s.screen}"`);
+
+      // Settings checkbox reached with Tab: Enter toggles it once, and a held Enter does not repeat.
+      await kf.frame.evaluate(() => window.__BIZARRO_MELEE__.openScreen('settings'));
+      await kf.page.waitForTimeout(250);
+      s = await focusState();
+      for (let i = 0; i < 12 && s.active !== 'inp-mute'; i++) s = await press('Tab');
+      assert.equal(s.active, 'inp-mute', 'Tab should reach the Mute checkbox');
+      const muted = () => kf.frame.evaluate(() => document.getElementById('inp-mute').checked);
+      const mute0 = await muted();
+      await press('Enter');
+      const mute1 = await muted();
+      assert.equal(mute1, !mute0, 'Enter on a Tab-focused checkbox should toggle it');
+      await kf.page.keyboard.down('Enter');
+      await kf.page.waitForTimeout(700);
+      await kf.page.keyboard.up('Enter');
+      await kf.page.waitForTimeout(120);
+      assert.equal(await muted(), mute0, 'Holding Enter should toggle the checkbox exactly once');
+      await kf.ctx.close();
+      console.log('PASS: Tab and arrow keys share one menu focus; Enter activates the ringed control (title, pause, settings)');
+    }
+
     // Open CSS and check 28 fighter cards
     await desk.frame.evaluate(() => window.__BIZARRO_MELEE__.openScreen('css'));
     await desk.page.waitForTimeout(400);
