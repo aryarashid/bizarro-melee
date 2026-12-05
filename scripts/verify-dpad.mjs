@@ -2374,6 +2374,164 @@ async function runControllerScreenBrowserChecks(openFrame, gameUrl) {
   if (failures.length) throw failures[0];
 }
 
+// Reliability wave 5: the results screen ignores mashed buttons for a moment, and a setting changed
+// while dpad is still loading saves does not overwrite the rest of the saved settings and controls.
+async function runWave5BrowserChecks(openFrame) {
+  const SETTINGS_KEY = 'bizarro-melee:v1:save:settings';
+  const CTRL_KEY = 'bizarro-melee:v1:save:controller';
+  const failures = [];
+  const check = async (fn) => { try { await fn(); } catch (err) { failures.push(err); console.log(`FAIL: ${err.message}`); } };
+  const installPad = (frame) => frame.evaluate(() => {
+    window.__mockPad = { pressed: [] };
+    const mk = () => ({
+      index: 0, connected: true, mapping: 'standard', timestamp: performance.now(), axes: [0, 0, 0, 0],
+      id: 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)',
+      buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: window.__mockPad.pressed.includes(i), value: window.__mockPad.pressed.includes(i) ? 1 : 0 })),
+    });
+    Object.defineProperty(navigator, 'getGamepads', { value: () => [mk(), null, null, null], configurable: true });
+  });
+  // Ends the live match the way physics does (GAME! banner, then Results after endTimer frames).
+  const endMatch = (frame) => frame.evaluate(() => {
+    const m = window.__BIZARRO_MELEE__.getMatch();
+    m.status = 'ended';
+    m.winnerPort = 0;
+    m.endTimer = 20;
+    window.__endedMatch = m;
+  });
+  const resultsState = (frame) => frame.evaluate(() => ({
+    screen: window.__BIZARRO_MELEE__.getState().screen,
+    sameMatch: window.__BIZARRO_MELEE__.getMatch() === window.__endedMatch,
+  }));
+
+  // 1. Mashing through the GAME! banner must land on Results and stay there. Before the fix the first
+  //    fresh press on Results acted at once: pad A or keyboard Space (P1 jump) started a rematch and
+  //    pad B quit to the title, so the player never saw who won.
+  await check(async () => {
+    for (const how of ['pad A', 'pad B', 'Space']) {
+      const s = await openFrame();
+      if (how.startsWith('pad')) await installPad(s.frame);
+      await s.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
+      await s.page.waitForTimeout(300);
+      await endMatch(s.frame);
+      // Mash (about 8 presses a second) until Results opens, and for half a second after.
+      let resultsSeenAt = 0;
+      for (let i = 0; i < 30 && !(resultsSeenAt && Date.now() - resultsSeenAt > 500); i++) {
+        if (how === 'Space') {
+          await s.page.keyboard.press('Space');
+          await s.page.waitForTimeout(120);
+        } else {
+          await s.frame.evaluate((b) => { window.__mockPad.pressed = [b]; }, how === 'pad A' ? 0 : 1);
+          await s.page.waitForTimeout(60);
+          await s.frame.evaluate(() => { window.__mockPad.pressed = []; });
+          await s.page.waitForTimeout(60);
+        }
+        if (!resultsSeenAt && (await resultsState(s.frame)).screen === 'results') resultsSeenAt = Date.now();
+      }
+      const st = await resultsState(s.frame);
+      assert.deepEqual(st, { screen: 'results', sameMatch: true },
+        `Mashing ${how} through the GAME! banner skipped the Results screen (now on "${st.screen}", same match: ${st.sameMatch})`);
+      // Once the one-second lock is over, the same input works again.
+      await s.page.waitForTimeout(1000);
+      if (how === 'Space') {
+        await s.page.keyboard.press('Space');
+      } else {
+        await s.frame.evaluate((b) => { window.__mockPad.pressed = [b]; }, how === 'pad A' ? 0 : 1);
+        await s.page.waitForTimeout(80);
+        await s.frame.evaluate(() => { window.__mockPad.pressed = []; });
+      }
+      await s.page.waitForTimeout(200);
+      const after = await resultsState(s.frame);
+      const want = how === 'pad B' ? 'title' : 'match';
+      assert.equal(after.screen, want, `${how} on Results after the lock should go to ${want}, got ${after.screen}`);
+      if (want === 'match') assert.equal(after.sameMatch, false, `${how} after the lock should start a rematch`);
+      await s.ctx.close();
+    }
+    console.log('PASS: Mashing pad A / pad B / Space through GAME! stays on Results; the same input works after the lock');
+  });
+
+  // 2. A setting changed while dpad is still loading saves must not wipe the rest. Before the fix the
+  //    change saved a full snapshot of the defaults, and that snapshot then won over the saved
+  //    copy, so saved volume, screen shake, flash and key bindings were all reset.
+  await check(async () => {
+    const stub = {
+      fn: () => {
+        let release;
+        const gate = new Promise((r) => { release = r; });
+        window.__releaseLoads = () => release();
+        const store = {
+          settings: JSON.stringify({ muted: false, sfx: 0.3, music: 0.1, use3D: true, hitboxes: false, shake: false, flash: false, rumble: false, techFeed: false }),
+          controller: JSON.stringify({ tapJump: false, keyBinds: { attack: ['KeyO'], shortHop: ['KeyJ'] } }),
+        };
+        window.__hostStore = store;
+        window.dpad = {
+          version: 2,
+          init: async () => ({ version: 2, player: { id: 'u-slow', name: 'Slow' } }),
+          player: { get: async () => ({ id: 'u-slow', name: 'Slow' }) },
+          requestStats: async () => true,
+          saves: {
+            // Every load waits for the test to release it, then reads the host copy as it is then.
+            load: async (slot) => { await gate; return store[slot] ?? null; },
+            save: async (data, slot) => { store[slot] = typeof data === 'string' ? data : JSON.stringify(data); return true; },
+          },
+        };
+      },
+    };
+    const s = await openFrame({ __initScript: stub });
+    // The title screen is clickable while the loads are pending: mute, and turn on Z-jump.
+    await s.frame.locator('#btn-mute-title').click();
+    await s.frame.locator('#btn-controller-open').click();
+    await s.frame.locator('#inp-z-jump').click();
+    await s.frame.locator('#btn-controller-back').click();
+    await s.frame.evaluate(() => window.__releaseLoads());
+    const read = () => s.frame.evaluate(([sk, ck]) => {
+      const parse = (v) => { try { return JSON.parse(v); } catch { return null; } };
+      return {
+        ui: {
+          muted: document.getElementById('inp-mute').checked,
+          shake: document.getElementById('inp-shake').checked,
+          flash: document.getElementById('inp-flash').checked,
+          music: Number(document.getElementById('inp-music-vol').value),
+          sfx: Number(document.getElementById('inp-sfx-vol').value),
+          zJump: document.getElementById('inp-z-jump').checked,
+          tapJump: document.getElementById('inp-tap-jump').checked,
+        },
+        localSettings: parse(localStorage.getItem(sk)),
+        localCtrl: parse(localStorage.getItem(ck)),
+        hostSettings: parse(window.__hostStore.settings),
+        hostCtrl: parse(window.__hostStore.controller),
+      };
+    }, [SETTINGS_KEY, CTRL_KEY]);
+    // Wait for the host copies to settle (saves are spaced 1.6s apart), then check every copy.
+    let st = await read();
+    for (let i = 0; i < 30 && !(st.hostSettings?.muted === true && st.hostCtrl?.zJump === true); i++) {
+      await s.page.waitForTimeout(200);
+      st = await read();
+    }
+    await s.frame.locator('#btn-controller-open').click();
+    st = await read();
+    const wantSettings = { muted: true, sfx: 0.3, music: 0.1, shake: false, flash: false, rumble: false, techFeed: false };
+    for (const [where, got] of [['localStorage', st.localSettings], ['dpad host', st.hostSettings]]) {
+      for (const [k, v] of Object.entries(wantSettings)) {
+        assert.equal(got?.[k], v, `Settings in ${where}: ${k} should be ${v} after a change during loading, got ${JSON.stringify(got?.[k])} (${JSON.stringify(got)})`);
+      }
+    }
+    assert.deepEqual(
+      { muted: st.ui.muted, shake: st.ui.shake, flash: st.ui.flash, music: st.ui.music, sfx: st.ui.sfx },
+      { muted: true, shake: false, flash: false, music: 0.1, sfx: 0.3 },
+      'Settings screen must show the saved settings plus the mute change');
+    for (const [where, got] of [['localStorage', st.localCtrl], ['dpad host', st.hostCtrl]]) {
+      assert.equal(got?.tapJump, false, `Controller in ${where}: saved Tap Jump off was reset (${JSON.stringify(got)})`);
+      assert.deepEqual(got?.keyBinds?.attack, ['KeyO'], `Controller in ${where}: saved Attack key was reset`);
+      assert.equal(got?.zJump, true, `Controller in ${where}: the Z-jump change made during loading was lost`);
+    }
+    assert.deepEqual({ zJump: st.ui.zJump, tapJump: st.ui.tapJump }, { zJump: true, tapJump: false },
+      'Controller screen must show saved Tap Jump off plus the Z-jump change');
+    await s.ctx.close();
+    console.log('PASS: A setting changed while dpad saves load keeps the other saved settings and controls');
+  });
+  if (failures.length) throw failures[0];
+}
+
 function loadPlaywright() {
   const candidates = [
     process.env.PLAYWRIGHT_MODULE,
@@ -2497,6 +2655,7 @@ async function runBrowserProof() {
 
   try {
     await runControllerScreenBrowserChecks(openFrame, gameUrl);
+    await runWave5BrowserChecks(openFrame);
 
     // A. Desktop 1280x720 flow: Title -> CSS (28 fighters) -> Match -> Controls -> Pause -> Training Hitboxes
     const desk = await openFrame();
