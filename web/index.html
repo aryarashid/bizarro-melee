@@ -57,7 +57,7 @@
           <button id="btn-leaderboards" class="btn btn-ghost btn-sm" type="button">Records &amp; Boards</button>
           <button id="btn-controller-open" class="btn btn-accent btn-sm" type="button">Controller &amp; Combos</button>
           <button id="btn-settings-open" class="btn btn-ghost btn-sm" type="button">Settings</button>
-          <button id="btn-mute-title" class="btn btn-ghost btn-sm" type="button">Sound: On</button>
+          <button id="btn-mute-title" class="btn btn-ghost btn-sm" type="button" aria-pressed="true">Sound: On</button>
         </div>
       </div>
     </section>
@@ -130,15 +130,15 @@
         <div class="css-left">
           <div class="css-pick-banner">
             <span id="css-pick-label">Picking for:</span>
-            <button id="btn-active-port-0" class="port-tab active" data-port="0" type="button">P1</button>
-            <button id="btn-active-port-1" class="port-tab" data-port="1" type="button">P2</button>
-            <button id="btn-active-port-2" class="port-tab" data-port="2" type="button" hidden>P3</button>
-            <button id="btn-active-port-3" class="port-tab" data-port="3" type="button" hidden>P4</button>
-            <button id="btn-css-bio-toggle" class="btn btn-ghost btn-xs css-bio-toggle" type="button">Specials &amp; Bio</button>
+            <button id="btn-active-port-0" class="port-tab active" data-port="0" type="button" aria-pressed="true">P1</button>
+            <button id="btn-active-port-1" class="port-tab" data-port="1" type="button" aria-pressed="false">P2</button>
+            <button id="btn-active-port-2" class="port-tab" data-port="2" type="button" aria-pressed="false" hidden>P3</button>
+            <button id="btn-active-port-3" class="port-tab" data-port="3" type="button" aria-pressed="false" hidden>P4</button>
+            <button id="btn-css-bio-toggle" class="btn btn-ghost btn-xs css-bio-toggle" type="button" aria-controls="css-bio-panel" aria-expanded="false">Specials &amp; Bio</button>
             <span id="css-count-pill" class="count-pill">28 Bizarro Fighters</span>
           </div>
           <div id="css-grid-wrap" class="css-grid-wrap">
-            <div id="css-grid" class="css-grid" role="grid" aria-label="Fighter roster"></div>
+            <div id="css-grid" class="css-grid" role="group" aria-label="Fighter roster"></div>
             <button id="css-ready-banner" class="css-ready-banner" type="button" hidden>READY TO FIGHT! &mdash; PRESS START</button>
           </div>
         </div>
@@ -164,31 +164,31 @@
     </section>
 
     <!-- STAGE SELECT SCREEN (ALL 29 MELEE PARODY ARENAS) -->
-    <section id="screen-stage" class="screen screen-modal" hidden aria-label="Stage select">
+    <section id="screen-stage" class="screen screen-modal" hidden role="dialog" aria-modal="true" aria-labelledby="stage-modal-title">
       <div class="modal-card modal-wide">
         <header class="modal-head">
           <button id="btn-stage-back" class="btn btn-ghost btn-sm" type="button">&larr; Fighters</button>
-          <h2>Select Stage (29 Bizarro Arenas)</h2>
+          <h2 id="stage-modal-title">Select Stage (29 Bizarro Arenas)</h2>
           <button id="btn-stage-random" class="btn btn-accent btn-sm" type="button">Random Stage</button>
         </header>
-        <div class="board-tabs" id="stage-filter-tabs">
-          <button class="btn btn-xs btn-accent" data-stage-cat="all" type="button">All (29)</button>
-          <button class="btn btn-xs btn-ghost" data-stage-cat="tourney" type="button">Tourney</button>
-          <button class="btn btn-xs btn-ghost" data-stage-cat="moving" type="button">Moving</button>
-          <button class="btn btn-xs btn-ghost" data-stage-cat="hazard" type="button">Hazards</button>
-          <button class="btn btn-xs btn-ghost" data-stage-cat="huge" type="button">Huge</button>
-          <button class="btn btn-xs btn-ghost" data-stage-cat="past" type="button">Past 64</button>
+        <div class="board-tabs" id="stage-filter-tabs" role="group" aria-label="Stage category filter">
+          <button class="btn btn-xs btn-accent" data-stage-cat="all" type="button" aria-pressed="true">All (29)</button>
+          <button class="btn btn-xs btn-ghost" data-stage-cat="tourney" type="button" aria-pressed="false">Tourney</button>
+          <button class="btn btn-xs btn-ghost" data-stage-cat="moving" type="button" aria-pressed="false">Moving</button>
+          <button class="btn btn-xs btn-ghost" data-stage-cat="hazard" type="button" aria-pressed="false">Hazards</button>
+          <button class="btn btn-xs btn-ghost" data-stage-cat="huge" type="button" aria-pressed="false">Huge</button>
+          <button class="btn btn-xs btn-ghost" data-stage-cat="past" type="button" aria-pressed="false">Past 64</button>
         </div>
         <div id="stage-grid" class="stage-grid"></div>
       </div>
     </section>
 
     <!-- BIZARRO EVENT MATCHES SCREEN -->
-    <section id="screen-events" class="screen screen-modal" hidden aria-label="Bizarro Event Matches">
+    <section id="screen-events" class="screen screen-modal" hidden role="dialog" aria-modal="true" aria-labelledby="events-modal-title">
       <div class="modal-card modal-wide">
         <header class="modal-head">
           <button id="btn-events-back" class="btn btn-ghost btn-sm" type="button">&larr; Title</button>
-          <h2>Bizarro Event Matches</h2>
+          <h2 id="events-modal-title">Bizarro Event Matches</h2>
           <span id="events-progress-pill" class="count-pill">0 / 9 Cleared</span>
         </header>
         <div id="events-grid" class="events-grid"></div>
@@ -196,11 +196,11 @@
     </section>
 
     <!-- ONLINE LOBBY SCREEN -->
-    <section id="screen-online" class="screen screen-modal" hidden aria-label="Online lobby">
+    <section id="screen-online" class="screen screen-modal" hidden role="dialog" aria-modal="true" aria-labelledby="online-modal-title">
       <div class="modal-card">
         <header class="modal-head">
           <button id="btn-online-back" class="btn btn-ghost btn-sm" type="button">&larr; Title</button>
-          <h2>Online Multiplayer (dpad.games)</h2>
+          <h2 id="online-modal-title">Online Multiplayer (dpad.games)</h2>
           <span></span>
         </header>
         <p id="online-status" class="note-box">Checking dpad.games multiplayer availability...</p>
@@ -223,31 +223,31 @@
     </section>
 
     <!-- RECORDS & LEADERBOARDS SCREEN -->
-    <section id="screen-records" class="screen screen-modal" hidden aria-label="Records and leaderboards">
+    <section id="screen-records" class="screen screen-modal" hidden role="dialog" aria-modal="true" aria-labelledby="records-modal-title">
       <div class="modal-card modal-wide">
         <header class="modal-head">
           <button id="btn-records-back" class="btn btn-ghost btn-sm" type="button">&larr; Title</button>
-          <h2>Records &amp; dpad Leaderboards</h2>
+          <h2 id="records-modal-title">Records &amp; dpad Leaderboards</h2>
           <span></span>
         </header>
         <div id="records-summary" class="records-summary"></div>
-        <div class="board-tabs">
-          <button class="btn btn-sm btn-accent" data-board="homerun-distance" type="button">Home-Run Derby</button>
-          <button class="btn btn-sm btn-ghost" data-board="targets-time" type="button">Break the Targets</button>
-          <button class="btn btn-sm btn-ghost" data-board="multiman-kos" type="button">Multi-Man KOs</button>
-          <button class="btn btn-sm btn-ghost" data-board="classic-score" type="button">Classic Score</button>
-          <button class="btn btn-sm btn-ghost" data-board="ko-total" type="button">Career KOs</button>
+        <div class="board-tabs" role="group" aria-label="Leaderboard categories">
+          <button class="btn btn-sm btn-accent" data-board="homerun-distance" type="button" aria-pressed="true">Home-Run Derby</button>
+          <button class="btn btn-sm btn-ghost" data-board="targets-time" type="button" aria-pressed="false">Break the Targets</button>
+          <button class="btn btn-sm btn-ghost" data-board="multiman-kos" type="button" aria-pressed="false">Multi-Man KOs</button>
+          <button class="btn btn-sm btn-ghost" data-board="classic-score" type="button" aria-pressed="false">Classic Score</button>
+          <button class="btn btn-sm btn-ghost" data-board="ko-total" type="button" aria-pressed="false">Career KOs</button>
         </div>
         <div id="leaderboard-list" class="leaderboard-list"></div>
       </div>
     </section>
 
     <!-- CONTROLLER CONFIG & MELEE COMBO GUIDE MODAL -->
-    <section id="screen-controller" class="screen screen-modal" hidden aria-label="Controller configuration and combo guide">
+    <section id="screen-controller" class="screen screen-modal" hidden role="dialog" aria-modal="true" aria-labelledby="controller-modal-title">
       <div class="modal-card modal-wide">
         <header class="modal-head">
           <button id="btn-controller-back" class="btn btn-ghost btn-sm" type="button">&larr; Back</button>
-          <h2>Melee Controller Config &amp; Combo Lab</h2>
+          <h2 id="controller-modal-title">Melee Controller Config &amp; Combo Lab</h2>
           <button id="btn-controller-reset" class="btn btn-ghost btn-sm" type="button">Reset Defaults</button>
         </header>
 
@@ -326,11 +326,11 @@
     </section>
 
     <!-- CONTROLS & SETTINGS MODAL -->
-    <section id="screen-settings" class="screen screen-modal" hidden aria-label="Settings and controls">
+    <section id="screen-settings" class="screen screen-modal" hidden role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
       <div class="modal-card">
         <header class="modal-head">
           <button id="btn-settings-back" class="btn btn-ghost btn-sm" type="button">&larr; Back</button>
-          <h2>Settings &amp; Controls</h2>
+          <h2 id="settings-modal-title">Settings &amp; Controls</h2>
           <span></span>
         </header>
         <div class="settings-grid">
@@ -470,9 +470,9 @@
     </section>
 
     <!-- PAUSE OVERLAY -->
-    <section id="screen-pause" class="screen screen-modal" hidden aria-label="Paused">
+    <section id="screen-pause" class="screen screen-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pause-modal-title">
       <div class="modal-card modal-compact">
-        <h2>PAUSED</h2>
+        <h2 id="pause-modal-title">PAUSED</h2>
         <div id="pause-tech-readout" class="pause-tech"></div>
         <div id="pause-training-controls" class="pause-training-controls" hidden>
           <div class="pause-train-row">
@@ -520,7 +520,7 @@
           <button id="btn-pause-controller" class="btn btn-secondary" type="button">Controller &amp; Combos</button>
           <button id="btn-pause-3d" class="btn btn-secondary" type="button">Graphics: 3D WebGL</button>
           <button id="btn-pause-hitboxes" class="btn btn-secondary" type="button">Toggle Hitboxes</button>
-          <button id="btn-pause-mute" class="btn btn-secondary" type="button">Sound: On</button>
+          <button id="btn-pause-mute" class="btn btn-secondary" type="button" aria-pressed="true">Sound: On</button>
           <button id="btn-pause-css" class="btn btn-ghost" type="button">Character Select</button>
           <button id="btn-pause-title" class="btn btn-ghost" type="button">Title Screen</button>
         </div>
@@ -528,7 +528,7 @@
     </section>
 
     <!-- RESULTS SCREEN -->
-    <section id="screen-results" class="screen screen-modal screen-results" hidden aria-label="Match results">
+    <section id="screen-results" class="screen screen-modal screen-results" hidden role="dialog" aria-modal="true" aria-labelledby="results-winner">
       <div class="modal-card modal-wide results-card-podium">
         <div id="results-kicker" class="results-kicker">VICTORY!</div>
         <h2 id="results-winner" class="results-winner">FAUX WINS!</h2>

@@ -478,7 +478,7 @@ html, body {
   font-weight: 900;
   padding: 1px 4px;
   border-radius: 4px;
-  color: #fff;
+  color: #0b0d1c;
 }
 
 .css-bio-panel {
@@ -597,7 +597,7 @@ html, body {
 .port-card canvas { width: 52px; height: 52px; border-radius: 8px; background: rgba(0, 0, 0, 0.35); flex-shrink: 0; }
 .port-info { flex: 1; min-width: 0; }
 .port-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.port-tag { font-weight: 900; font-size: 0.8rem; padding: 2px 6px; border-radius: 5px; color: #fff; }
+.port-tag { font-weight: 900; font-size: 0.8rem; padding: 2px 6px; border-radius: 5px; color: #0b0d1c; }
 .port-pad-badge {
   font-weight: 900;
   font-size: 0.66rem;
@@ -1188,11 +1188,17 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  min-width: 0;
   padding: 8px 10px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.05);
   font-weight: 700;
   font-size: 0.88rem;
+}
+.setting-row select,
+.setting-row input[type="range"] {
+  min-width: 0;
+  max-width: 100%;
 }
 .setting-check { justify-content: flex-start; cursor: pointer; }
 .controls-box {
@@ -1265,10 +1271,11 @@ kbd {
 /* CONTROLLER CONFIG, 20XX TECH FEED & MELEE VS SPLASH */
 .ctrl-layout {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   gap: 12px;
   align-items: start;
 }
+.ctrl-col { min-width: 0; }
 #screen-controller .modal-card {
   max-height: 94vh;
   padding: 10px 15px;
@@ -1375,6 +1382,7 @@ body[data-mode="training"] .hud-tech-feed {
   left: 50%;
   top: 42%;
   transform: translate(-50%, -50%) skewX(-6deg);
+  max-width: calc(100vw - 16px);
   display: flex;
   align-items: center;
   gap: 18px;
@@ -1498,22 +1506,134 @@ body[data-mode="training"] .hud-tech-feed {
 /* Phones (portrait, or landscape up to 500px tall): Character Select drops the 300px bio column;
    "Specials & Bio" opens it as an overlay instead. */
 @media (max-width: 820px), (orientation: landscape) and (max-height: 500px) {
-  .css-body { grid-template-columns: 1fr; position: relative; }
+  .css-body { grid-template-columns: minmax(0, 1fr); position: relative; }
+  .css-left { min-width: 0; }
+  .css-pick-banner {
+    min-height: 28px;
+    flex-shrink: 0;
+    flex-wrap: nowrap;
+    gap: 5px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    touch-action: pan-x;
+    font-size: 0.76rem;
+  }
+  .css-pick-banner::-webkit-scrollbar { display: none; }
+  .css-pick-banner > * { flex-shrink: 0; }
+  .port-tab { padding: 3px 8px; font-size: 0.74rem; }
+  #btn-css-bio-toggle { margin-left: auto; white-space: nowrap; }
   .css-bio-toggle { display: inline-flex; }
+  .css-bio-toggle[aria-expanded="true"] {
+    border-color: var(--accent);
+    background: rgba(56, 245, 255, 0.22);
+    color: #fff;
+  }
   .css-bio-panel { display: none; }
   .css-bio-panel.bio-open {
     display: flex;
     position: absolute;
-    inset: 34px 0 0 0;
+    inset: 36px 0 0 0;
     z-index: 12;
     background: rgba(12, 10, 30, 0.97);
     box-shadow: 0 12px 36px rgba(0, 0, 0, 0.75);
   }
   .css-grid { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); }
+  .port-top { gap: 4px; flex-wrap: nowrap; }
+  .port-tag { font-size: 0.68rem; padding: 1px 5px; flex-shrink: 0; }
+  .port-fighter {
+    font-size: 0.78rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .port-pad-badge { font-size: 0.58rem; padding: 1px 4px; flex-shrink: 0; }
+  .port-controls button, .port-controls select {
+    padding: 2px 5px;
+    font-size: 0.68rem;
+  }
 }
 @media (max-width: 820px) {
   .hud-card { min-width: 142px; padding: 6px 10px; }
   .hud-card canvas { width: 38px; height: 38px; }
+}
+
+/* Portrait phones & narrow desktop/iframe (<=820px, excluding landscape phones handled below):
+   keep the header to two compact rows (rules scroll sideways), keep the pick banner on one row,
+   and arrange port cards in a compact 2-column grid so 4P/Teams never collapses the fighter grid
+   or pushes P4 controls off-screen. */
+@media (max-width: 820px) and (orientation: portrait), (max-width: 820px) and (min-height: 501px) {
+  .screen-css {
+    gap: 6px;
+    padding-top: max(8px, env(safe-area-inset-top));
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  .css-header {
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+  #btn-css-back { order: 1; }
+  #btn-css-start {
+    order: 2;
+    margin-left: auto;
+    padding: 7px 12px;
+    font-size: 0.84rem;
+    white-space: nowrap;
+  }
+  .css-mode-group {
+    order: 3;
+    flex: 1 0 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .css-mode-group .mode-badge {
+    flex-shrink: 0;
+    font-size: 0.72rem;
+    padding: 4px 8px;
+  }
+  .rules-bar {
+    flex: 1 1 auto;
+    min-width: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 5px;
+    scrollbar-width: none;
+    touch-action: pan-x;
+  }
+  .rules-bar::-webkit-scrollbar { display: none; }
+  .rule-chip, #btn-random-all { flex-shrink: 0; }
+  .rule-chip {
+    padding: 3px 6px;
+    font-size: 0.72rem;
+    gap: 4px;
+  }
+  .css-left { gap: 6px; }
+  .css-tile { padding: 4px 3px; }
+  .css-tile canvas { width: 52px; height: 52px; }
+  .css-ports {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .css-ports:has(> .port-card:only-child) {
+    grid-template-columns: 1fr;
+  }
+  .port-card {
+    padding: 5px 7px;
+    gap: 6px;
+  }
+  .port-card canvas { width: 34px; height: 34px; }
+  .port-controls { gap: 4px; margin-top: 3px; }
+  .css-ports:has(> .port-card:nth-child(3)) .port-card canvas { display: none; }
+}
+@media (max-width: 600px) {
+  #css-count-pill { display: none; }
+}
+@media (max-width: 480px) {
+  .css-pick-banner { gap: 4px; font-size: 0.68rem; }
+  .port-tab { padding: 3px 6px; font-size: 0.7rem; }
+  #btn-css-bio-toggle { padding: 4px 7px; font-size: 0.66rem; }
+  .css-ports:not(:has(> .port-card:only-child)) .port-card canvas { display: none; }
 }
 
 /* Landscape phones: the wrapped header (3 rows) and port cards left the fighter grid 0-38px tall.
@@ -1564,6 +1684,17 @@ body[data-mode="training"] .hud-tech-feed {
   .title-actions .btn-lg { padding: 10px 12px; font-size: 0.88rem; }
   .title-footer-actions { gap: 6px; }
   .title-footer-actions .btn-sm { padding: 6px 9px; font-size: 0.72rem; }
+  .setting-row:not(.setting-check) { flex-direction: column; align-items: stretch; gap: 4px; }
+  .setting-row select,
+  .setting-row input[type="range"] { width: 100%; }
+  #screen-controller .modal-head h2 { font-size: 0.95rem; text-align: center; }
+  .hud-vs-splash { gap: 8px; padding: 10px 12px; }
+  .vs-side { min-width: 0; }
+  .vs-side canvas { width: 56px; height: 56px; }
+  .vs-rivals-row { gap: 4px; }
+  .vs-rivals-row .vs-mini-canvas { width: 42px; height: 42px; }
+  .vs-badge { font-size: 1.5rem; flex-shrink: 0; }
+  .vs-name { font-size: 0.72rem; text-align: center; max-width: 150px; line-height: 1.15; }
 }
 
 body[data-touch="1"][data-layout="landscape"] .hud-fighters {
@@ -1706,6 +1837,9 @@ body[data-layout="portrait"] .hud-pct {
   flex-shrink: 0;
 }
 body[data-layout="portrait"] .css-ports {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+body[data-layout="portrait"] .css-ports:has(> .port-card:only-child) {
   grid-template-columns: 1fr;
 }
 
