@@ -1,29 +1,59 @@
 # Bizarro Melee
 
-Offline-first 3D WebGL (with 2D fallback) browser platform fighter built for [dpad.games](https://dpad.games) and local play.
+A browser platform fighter with Melee-style physics. 28 parody fighters, 29 stages, up to 4 players on one machine. 3D WebGL with a 2D fallback, and no build step.
 
-## Highlights
+## Play
 
-- **28 Playable Bizarro Fighters** with illustrated portraits, 4 alternate costumes, Blender-sculpted 3D models (`web/assets/models/`), 3/4 combat stances, archetype attack poses, sweet/sourspot normals, authentic knockback, hitlag (including 1.5x electric victim hitlag), DI/SDI, short-hop/full-hop, L-canceling, wavedashing, ledge options, and character-specific specials (360° midair Fire-Faux/Fire-Toucan/PK-Rocket charge-launch, 2-stage Quick-Zip, Illusion/Phantasm with shorten, chargeable Missiles/Misfire, storable Giant Punch, Power Punch turnaround, 360° Vanish/Teleport, Parasol Float).
-- **29 Distinct Bizarro Stages + 2 Special Arenas** with slopes, moving decks, 5 stage-mapped 32-bar battle themes, and interactive gimmicks (Critter Arena 5-form shifts, Big Blue hover convoy, Critter Floats parade, Lowrule Temple cave, Corporate Kingdom warp pipes & seesaws, Acid Vat breakable bridge, Onett Pizza Van, vanishing clouds, barrel cannons).
-- **Full Game Mode Suite**: VS Stock, VS Time (with 300% Sudden Death), Team Battle, Classic Arcade (4 randomized rounds + 6-attack 2-phase 380 HP stamina boss Master Mitt), 9 Bizarro Event Matches, Break the Targets, Home-Run Derby, Multi-Man Brawl (25 Unpaid Interns), Training Lab (HUD + Pause controls), deterministic 3-frame lockstep Online Multiplayer with checksum sync, and 3D Victory Podium.
-- **Controller, Keyboard & Touch**: Full 60Hz gamepad and keyboard menu navigation and combat across Xbox, PlayStation (including macOS DualSense `054c` raw HID buttons & analog triggers), Nintendo Switch, GameCube adapters, and 8BitDo Ultimate 2 Wireless (`2dc8:6012`), plus responsive C-Stick, P1/P2 keyboard parity, reduced-motion/flash settings, and mobile touch controls (with Short-Hop & C-Smash).
-- **100% Offline**: Zero external network requests; ships as a self-contained `dist/bizarro-melee-dpad.zip` package.
+**In the browser:** https://bizarro-melee.vercel.app
 
-## Local Play
+**Locally** (needs only Python 3):
 
 ```bash
+git clone https://github.com/aryarashid/bizarro-melee.git
+cd bizarro-melee
 python3 -m http.server 4173 --bind 127.0.0.1 --directory web
 ```
 
-Open `http://127.0.0.1:4173/`.
+Then open http://127.0.0.1:4173/ and press **Quick Fight**.
 
-## Build & Verify
+## Controls
+
+| Action  | Player 1 keyboard | Player 2 keyboard |
+| ------- | ----------------- | ----------------- |
+| Move    | WASD              | Arrow keys        |
+| Jump    | W, Space or I     | Right Shift       |
+| Attack  | J or Z            | `.` (period)      |
+| Special | K or X            | `/` or `,`        |
+| Shield  | L, Left Shift or C | `'` (quote)      |
+| Grab    | U, E or V         | `;`               |
+| Pause   | Esc or Enter      | Numpad Enter      |
+
+Gamepads (Xbox, PlayStation, Switch, GameCube adapters, 8BitDo) and on-screen touch controls also work. **Controller & Combos** on the title screen lists the controls and lets you rebind keys and controller buttons.
+
+## What's in it
+
+- **28 fighters**, each with 4 costumes, illustrated portraits, Blender-made 3D models (`web/assets/models/`) and their own specials. Physics covers knockback, hitlag, DI/SDI, short hops, L-canceling, wavedashing and ledge options.
+- **29 stages plus 2 special arenas**, with slopes, moving platforms, stage gimmicks and 5 battle themes.
+- **Modes**: VS Stock, VS Time (with Sudden Death), Team Battle, Classic Arcade with a boss fight, 9 Event Matches, Break the Targets, Home-Run Derby, Multi-Man Brawl, Training Lab, and 2-player online lobbies when hosted on dpad.games.
+- **Settings** to turn off screen shake and hit flash.
+- **Offline**: the game makes no external network requests. It also ships as a self-contained ZIP (`dist/bizarro-melee-dpad.zip`) packaged for [dpad.games](https://dpad.games).
+
+## Build and verify
+
+There is no `package.json`. The build uses Python 3 and the checks use Node (tested on Node 22) with Playwright.
 
 ```bash
-# Build dpad.games ZIP package (outputs dist/bizarro-melee-dpad.zip)
+# Build the dpad.games ZIP (writes dist/bizarro-melee-dpad.zip)
 python3 scripts/build-dpad.py
 
-# Run full unit, simulation, and Playwright cross-origin sandbox verification
-PLAYWRIGHT_MODULE=/path/to/playwright node scripts/verify-dpad.mjs /tmp/bizarro-proof
+# One-time: install Playwright and its Chromium (node_modules/ is gitignored)
+npm install --no-save playwright
+npx playwright install chromium
+
+# Run unit, simulation and sandboxed browser checks; screenshots go to /tmp/bizarro-proof
+node scripts/verify-dpad.mjs /tmp/bizarro-proof
 ```
+
+If Playwright is installed somewhere else, point to it with `PLAYWRIGHT_MODULE=/path/to/node_modules/playwright`. Without Playwright, the script runs the unit and simulation checks and skips the browser proof.
+
+See `web/ARCHITECTURE.md` for how the code is laid out.
