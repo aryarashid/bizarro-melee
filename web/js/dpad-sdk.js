@@ -1,5 +1,8 @@
 const STORAGE_PREFIX = 'bizarro-melee:v1:';
 const SAVE_INTERVAL_MS = 1600;
+// Boot awaits init and the save loads before the frame loop starts, so a host call that never settles
+// must not hold the game hostage. Long enough that only a stalled host trips it.
+const HOST_TIMEOUT_MS = 5000;
 const MAX_PACKET_BYTES = 512;
 const SDK_EVENTS = [
   'FULLSCREEN_CHANGED', 'STATS_STORED', 'LOBBY_JOINED', 'LOBBY_USERS_UPDATED',
@@ -56,7 +59,7 @@ function lobbyKey(data) {
   return typeof data === 'string' ? data : typeof data?.lobbyId === 'string' ? data.lobbyId : null;
 }
 
-export function createDpadBridge() {
+export function createDpadBridge({ hostTimeoutMs = HOST_TIMEOUT_MS } = {}) {
   const memory = new Map();
   const saves = new Map();
   const readyPeers = new Set();
@@ -74,6 +77,26 @@ export function createDpadBridge() {
   let saveTimer = null;
   let saveInFlight = false;
   let lastSend = -Infinity;
+  let hostStalled = false;
+
+  // Waits for a host promise for at most hostTimeoutMs, sharing one budget across calls: once a call
+  // times out, later waits return the fallback at once until any stalled call finally settles.
+  function hostWait(promise, fallback) {
+    const settled = Promise.resolve(promise).finally(() => { hostStalled = false; });
+    settled.catch(() => {});
+    if (hostStalled) return Promise.resolve({ timedOut: true, value: fallback });
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => {
+        hostStalled = true;
+        resolve({ timedOut: true, value: fallback });
+      }, hostTimeoutMs);
+    });
+    return Promise.race([
+      settled.then((value) => ({ timedOut: false, value }), () => ({ timedOut: false, value: fallback })),
+      timeout,
+    ]).finally(() => clearTimeout(timer));
+  }
 
   function readLocal(key) {
     if (memory.has(key)) return memory.get(key);
@@ -225,10 +248,12 @@ export function createDpadBridge() {
     }
   }
 
-  function init(onEvent) {
+  async function init(onEvent) {
     if (typeof onEvent === 'function') listener = onEvent;
     initializing ??= initialize();
-    return initializing;
+    // The real init keeps running after a timeout and fills in player/online state when it lands.
+    const { value } = await hostWait(initializing, { available: true, version: null, player: null });
+    return value;
   }
 
   function getPlayer() {
@@ -241,7 +266,8 @@ export function createDpadBridge() {
     const local = () => parsed(readLocal(key));
     const pending = saves.get(slot);
     if (pending?.dirty || readLocal('dirty:' + key) === '1') return local();
-    const remote = parsed(await safeCall(sdk?.saves, 'load', [slot]));
+    const { value: loaded } = await hostWait(safeCall(sdk?.saves, 'load', [slot]), null);
+    const remote = parsed(loaded);
     // A save queued during the network read is newer than its response.
     if (saves.get(slot)?.dirty || readLocal('dirty:' + key) === '1') return local();
     if (remote) {
