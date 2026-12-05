@@ -131,6 +131,7 @@ const app = {
   onlineStatusDirty: false,
   seenPhysicalKey: false,
   padFocusEl: null,
+  returnFocusByScreen: {},
   lastTickMs: 0,
   accumulator: 0,
 };
@@ -200,8 +201,43 @@ function resetClassicRun() {
   app.classicGauntlet = buildClassicGauntlet(app.ports[0].fighterId);
 }
 
+function setBioOverlayOpen(open) {
+  const panel = $('css-bio-panel');
+  const toggle = $('btn-css-bio-toggle');
+  const next = Boolean(open);
+  panel?.classList.toggle('bio-open', next);
+  if (toggle) toggle.setAttribute('aria-expanded', String(next));
+}
+
+function getTabbableInScreen(root) {
+  if (!root || root.hidden) return [];
+  const all = root.querySelectorAll('button, select, input:not([type="hidden"]), a[href], [tabindex]:not([tabindex="-1"])');
+  return Array.from(all).filter((el) => {
+    if (el.disabled || el.hidden || el.closest('[hidden]') || el.closest('[inert]')) return false;
+    if (el.offsetParent === null) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 4 && rect.height > 4;
+  });
+}
+
 function showScreen(name) {
-  app.prevScreen = app.screen;
+  const prevScreen = app.screen;
+  const prevActive = document.activeElement;
+  const hadPadFocus = Boolean(app.padFocusEl);
+  if (prevScreen && prevScreen !== name && prevScreen !== 'match' && prevActive && prevActive !== document.body) {
+    const prevRoot = $(SCREEN_EL_MAP[prevScreen]);
+    if (prevRoot?.contains(prevActive)) {
+      app.returnFocusByScreen[prevScreen] = prevActive;
+    }
+  }
+  if (name === 'match') {
+    app.returnFocusByScreen = {};
+  }
+  if (prevScreen === 'match' && name === 'pause') {
+    delete app.returnFocusByScreen.pause;
+  }
+
+  app.prevScreen = prevScreen;
   app.screen = name;
   document.body.dataset.screen = name;
 
@@ -213,6 +249,15 @@ function showScreen(name) {
     } else {
       el.hidden = k !== name;
     }
+  }
+
+  // Keep background HUD non-interactive and untabbable while the Pause dialog is open above it.
+  const hudEl = $('screen-hud');
+  if (hudEl) {
+    const pausedOverlay = name === 'pause';
+    hudEl.inert = pausedOverlay;
+    if (pausedOverlay) hudEl.setAttribute('aria-hidden', 'true');
+    else hudEl.removeAttribute('aria-hidden');
   }
 
   const matchOverlay = isMatchOverlayScreen(name);
@@ -232,7 +277,7 @@ function showScreen(name) {
       sound.setIntensity?.(0);
     }
   }
-  $('css-bio-panel')?.classList.remove('bio-open');
+  setBioOverlayOpen(false);
   updateTouchVisibility();
 
   if (name === 'title' || name === 'css' || name === 'stage' || name === 'events' || name === 'online' || name === 'records' || name === 'controller') {
@@ -241,8 +286,29 @@ function showScreen(name) {
     if (name === 'controller') syncControllerScreen();
     if (name === 'events') buildEventsGrid();
   }
-  if (name !== 'match' && input.getInputMode?.() === 'gamepad') {
-    focusDefaultForScreen(name);
+
+  const prevRoot = SCREEN_EL_MAP[prevScreen] ? $(SCREEN_EL_MAP[prevScreen]) : null;
+  const returningFromModal = Boolean(prevRoot?.classList.contains('screen-modal'));
+  if (name !== 'match') {
+    const list = getFocusableInActiveScreen();
+    const saved = returningFromModal ? app.returnFocusByScreen[name] : null;
+    let target = (saved && list.includes(saved)) ? saved : null;
+    if (target) delete app.returnFocusByScreen[name];
+    if (!target) {
+      const root = getActiveScreenEl();
+      const sel = SCREEN_DEFAULT_FOCUS[name];
+      const cand = sel ? root?.querySelector(sel) : null;
+      target = (cand && list.includes(cand)) ? cand : (list[0] || null);
+    }
+    if (input.getInputMode?.() === 'gamepad') {
+      if (target) setPadFocus(target);
+    } else if (prevScreen !== name && target) {
+      if (hadPadFocus) {
+        setPadFocus(target);
+      } else {
+        try { target.focus({ preventScroll: true }); } catch {}
+      }
+    }
   }
 }
 
@@ -519,6 +585,7 @@ function syncCssSelection() {
     if (!tab) continue;
     tab.hidden = i >= count;
     tab.classList.toggle('active', app.activeCssPort === i);
+    tab.setAttribute('aria-pressed', String(app.activeCssPort === i));
   }
 
   const tiles = $('css-grid').querySelectorAll('.css-tile');
@@ -553,6 +620,7 @@ function syncCssSelection() {
     tile.classList.toggle('sel-p2', matched.length === 1 && matched[0].port === 2);
     tile.classList.toggle('sel-p3', matched.length === 1 && matched[0].port === 3);
     tile.classList.toggle('sel-both', matched.length > 1);
+    tile.setAttribute('aria-pressed', String(matched.some((mp) => mp.port === app.activeCssPort)));
     const badges = tile.querySelector('.tile-badges');
     badges.textContent = '';
     for (const mp of matched) {
@@ -694,6 +762,7 @@ function syncCssSelection() {
 
       if (p.isCpu) {
         const lvlSel = document.createElement('select');
+        lvlSel.setAttribute('aria-label', `P${p.port + 1} CPU level`);
         for (let lv = 1; lv <= 9; lv++) {
           const opt = document.createElement('option');
           opt.value = String(lv);
@@ -759,8 +828,10 @@ function buildStageGrid(filterCat = 'all') {
   grid.textContent = '';
   const list = filterCat === 'all' ? STAGES : STAGES.filter((s) => s.category === filterCat);
   for (const b of document.querySelectorAll('[data-stage-cat]')) {
-    b.classList.toggle('btn-accent', b.dataset.stageCat === filterCat);
-    b.classList.toggle('btn-ghost', b.dataset.stageCat !== filterCat);
+    const active = b.dataset.stageCat === filterCat;
+    b.classList.toggle('btn-accent', active);
+    b.classList.toggle('btn-ghost', !active);
+    b.setAttribute('aria-pressed', String(active));
   }
   for (const st of list) {
     const btn = document.createElement('button');
@@ -1026,7 +1097,9 @@ function buildMatchHud(match) {
       $('train-telemetry').className = 'train-telemetry';
     }
   }
-  $('btn-hud-hitboxes').textContent = `Hitboxes: ${hitboxesShown(match.mode) ? 'On' : 'Off'}`;
+  const shownHb = hitboxesShown(match.mode);
+  $('btn-hud-hitboxes').textContent = `Hitboxes: ${shownHb ? 'On' : 'Off'}`;
+  $('btn-hud-hitboxes').setAttribute('aria-pressed', String(shownHb));
 
   const isKoTargetEvent = match.mode === EVENT_MODE() && (match.koTarget || 0) > 0;
   const showSpecialMeter = match.mode === MODE.HOMERUN || match.mode === MODE.TARGETS || match.mode === MODE.MULTIMAN || isKoTargetEvent;
@@ -1763,11 +1836,18 @@ function syncControllerScreen() {
 
   const list = $('ctrl-rebind-list');
   if (!list) return;
+  const activeRebindEl = (document.activeElement && list.contains(document.activeElement))
+    ? document.activeElement
+    : (app.padFocusEl && list.contains(app.padFocusEl) ? app.padFocusEl : null);
+  const restoreAction = activeRebindEl?.dataset?.rebindAction || null;
+  const restoreRing = Boolean(restoreAction && app.padFocusEl === activeRebindEl);
   list.textContent = '';
   const defaultPad = input.getDefaultPadBindings ? input.getDefaultPadBindings() : {};
+  let restoredBtn = null;
   for (const [act, title] of REBIND_ACTIONS) {
     const btn = document.createElement('button');
     btn.type = 'button';
+    btn.dataset.rebindAction = act;
     btn.className = app.rebindAction === act ? 'rebind-btn listening' : 'rebind-btn';
     const left = document.createElement('span'); left.textContent = title;
     const right = document.createElement('kbd');
@@ -1788,6 +1868,11 @@ function syncControllerScreen() {
       syncControllerScreen();
     });
     list.appendChild(btn);
+    if (restoreAction === act) restoredBtn = btn;
+  }
+  if (restoredBtn) {
+    if (restoreRing) setPadFocus(restoredBtn);
+    else try { restoredBtn.focus({ preventScroll: true }); } catch {}
   }
 }
 
@@ -1812,6 +1897,7 @@ function renderControllerPadTabs(connectedPads) {
     btn.type = 'button';
     btn.className = slot === app.testerPadPort ? 'ctrl-pad-tab active' : 'ctrl-pad-tab';
     btn.dataset.padPort = String(slot);
+    btn.setAttribute('aria-pressed', String(slot === app.testerPadPort));
     btn.textContent = `PAD ${slot + 1}`;
     btn.addEventListener('click', () => {
       sound.playUi('move');
@@ -2198,6 +2284,11 @@ function handleGamepadMenus() {
       }
 
       if (act.back) {
+        if ($('css-bio-panel')?.classList.contains('bio-open')) {
+          setBioOverlayOpen(false);
+          sound.playUi('back');
+          continue;
+        }
         if (cur.locked) {
           cur.locked = false;
           sound.playUi('back');
@@ -2282,6 +2373,13 @@ function handleGamepadMenus() {
   // Context-sensitive shoulder / shortcut buttons
   if (nav.back) {
     sound.unlock();
+    if (app.screen === 'css' && $('css-bio-panel')?.classList.contains('bio-open')) {
+      setBioOverlayOpen(false);
+      const toggle = $('btn-css-bio-toggle');
+      if (toggle) setPadFocus(toggle);
+      sound.playUi('back');
+      return;
+    }
     if (app.screen === 'pause') { togglePause(false); return; }
     if (app.screen === 'results') { $('btn-results-title')?.click(); return; }
     const backSel = SCREEN_BACK_BTN[app.screen];
@@ -2525,8 +2623,10 @@ async function openRecordsBoard(boardId = 'homerun-distance') {
   }
 
   for (const b of document.querySelectorAll('[data-board]')) {
-    b.classList.toggle('btn-accent', b.dataset.board === boardId);
-    b.classList.toggle('btn-ghost', b.dataset.board !== boardId);
+    const active = b.dataset.board === boardId;
+    b.classList.toggle('btn-accent', active);
+    b.classList.toggle('btn-ghost', !active);
+    b.setAttribute('aria-pressed', String(active));
   }
 
   const list = $('leaderboard-list');
@@ -2655,6 +2755,7 @@ function wireUi() {
     const el = e.target;
     if (app.screen === 'match' || el === app.padFocusEl || !el?.matches?.(':focus-visible')) return;
     if (getFocusableInActiveScreen().includes(el)) setPadFocus(el);
+    else if (app.padFocusEl) clearPadFocus();
   });
   window.addEventListener('keydown', () => {
     unlockOnce();
@@ -2774,12 +2875,15 @@ function wireUi() {
     if (app.screen === 'controller' && app.rebindAction) {
       e.preventDefault();
       e.stopPropagation();
+      const finishedAct = app.rebindAction;
       if (e.code !== 'Escape') {
         input.rebindKey(app.rebindAction, e.code);
         persistCtrl();
       }
       app.rebindAction = null;
       syncControllerScreen();
+      const btn = $('ctrl-rebind-list')?.querySelector(`[data-rebind-action="${finishedAct}"]`);
+      if (btn) setPadFocus(btn);
     }
   }, true);
 
@@ -2799,8 +2903,14 @@ function wireUi() {
 
   const syncMuteUi = (muted) => {
     if ($('inp-mute')) $('inp-mute').checked = muted;
-    if ($('btn-mute-title')) $('btn-mute-title').textContent = `Sound: ${muted ? 'Off' : 'On'}`;
-    if ($('btn-pause-mute')) $('btn-pause-mute').textContent = `Sound: ${muted ? 'Off' : 'On'}`;
+    if ($('btn-mute-title')) {
+      $('btn-mute-title').textContent = `Sound: ${muted ? 'Off' : 'On'}`;
+      $('btn-mute-title').setAttribute('aria-pressed', String(!muted));
+    }
+    if ($('btn-pause-mute')) {
+      $('btn-pause-mute').textContent = `Sound: ${muted ? 'Off' : 'On'}`;
+      $('btn-pause-mute').setAttribute('aria-pressed', String(!muted));
+    }
   };
 
   const toggleMute = () => {
@@ -2814,7 +2924,7 @@ function wireUi() {
   $('btn-pause-mute').addEventListener('click', toggleMute);
   $('btn-css-bio-toggle')?.addEventListener('click', () => {
     sound.playUi('move');
-    $('css-bio-panel')?.classList.toggle('bio-open');
+    setBioOverlayOpen(!$('css-bio-panel')?.classList.contains('bio-open'));
   });
 
   const toggle3D = () => {
@@ -3069,9 +3179,16 @@ function wireUi() {
   // HUD / Pause / Results
   $('btn-hud-pause').addEventListener('click', () => togglePause(true));
   const syncHitboxLabels = () => {
-    const label = `Hitboxes: ${hitboxesShown() ? 'On' : 'Off'}`;
-    if ($('btn-hud-hitboxes')) $('btn-hud-hitboxes').textContent = label;
-    if ($('btn-pause-hitboxes')) $('btn-pause-hitboxes').textContent = label;
+    const shown = hitboxesShown();
+    const label = `Hitboxes: ${shown ? 'On' : 'Off'}`;
+    if ($('btn-hud-hitboxes')) {
+      $('btn-hud-hitboxes').textContent = label;
+      $('btn-hud-hitboxes').setAttribute('aria-pressed', String(shown));
+    }
+    if ($('btn-pause-hitboxes')) {
+      $('btn-pause-hitboxes').textContent = label;
+      $('btn-pause-hitboxes').setAttribute('aria-pressed', String(shown));
+    }
   };
   const toggleHitboxes = () => {
     if (app.match?.mode === MODE.TRAINING) {
@@ -3175,6 +3292,26 @@ function wireUi() {
     if (e.code === 'Escape' && !e.repeat && (app.screen === 'match' || app.screen === 'pause')) {
       e.preventDefault();
       togglePause(app.screen === 'match');
+      return;
+    }
+    // Keep Tab cycling inside active modal dialogs (Pause, Settings, Controller, Stage, Events, Online, Records, Results).
+    if (e.key === 'Tab' && app.screen !== 'match') {
+      const screenEl = getActiveScreenEl();
+      if (screenEl?.classList.contains('screen-modal')) {
+        const list = getTabbableInScreen(screenEl);
+        if (list.length) {
+          const first = list[0];
+          const last = list[list.length - 1];
+          const active = document.activeElement;
+          if (e.shiftKey && (active === first || !screenEl.contains(active))) {
+            e.preventDefault();
+            setPadFocus(last);
+          } else if (!e.shiftKey && (active === last || !screenEl.contains(active))) {
+            e.preventDefault();
+            setPadFocus(first);
+          }
+        }
+      }
     }
   });
   window.addEventListener('blur', () => {
@@ -3219,10 +3356,14 @@ function togglePause(pause, pauserPort = null) {
         : (app.match.mode === EVENT_MODE() ? 'Event List' : 'Character Select');
     }
     if ($('btn-pause-mute')) {
-      $('btn-pause-mute').textContent = `Sound: ${sound.isMuted() ? 'Off' : 'On'}`;
+      const muted = sound.isMuted();
+      $('btn-pause-mute').textContent = `Sound: ${muted ? 'Off' : 'On'}`;
+      $('btn-pause-mute').setAttribute('aria-pressed', String(!muted));
     }
     if ($('btn-pause-hitboxes')) {
-      $('btn-pause-hitboxes').textContent = `Hitboxes: ${hitboxesShown() ? 'On' : 'Off'}`;
+      const shownHb = hitboxesShown();
+      $('btn-pause-hitboxes').textContent = `Hitboxes: ${shownHb ? 'On' : 'Off'}`;
+      $('btn-pause-hitboxes').setAttribute('aria-pressed', String(shownHb));
     }
     const isTraining = app.match.mode === MODE.TRAINING;
     if ($('pause-training-controls')) $('pause-training-controls').hidden = !isTraining;
@@ -3610,7 +3751,11 @@ async function boot() {
       sound.setMuted(savedSet.muted);
       $('inp-mute').checked = savedSet.muted;
       $('btn-mute-title').textContent = `Sound: ${savedSet.muted ? 'Off' : 'On'}`;
-      if ($('btn-pause-mute')) $('btn-pause-mute').textContent = `Sound: ${savedSet.muted ? 'Off' : 'On'}`;
+      $('btn-mute-title').setAttribute('aria-pressed', String(!savedSet.muted));
+      if ($('btn-pause-mute')) {
+        $('btn-pause-mute').textContent = `Sound: ${savedSet.muted ? 'Off' : 'On'}`;
+        $('btn-pause-mute').setAttribute('aria-pressed', String(!savedSet.muted));
+      }
     }
     if (Number.isFinite(savedSet.sfx) && savedSet.sfx >= 0 && savedSet.sfx <= 1) {
       sound.setSfxVolume(savedSet.sfx);

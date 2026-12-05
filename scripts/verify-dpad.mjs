@@ -3188,6 +3188,232 @@ async function runBrowserProof() {
       console.log(`PASS: Landscape-phone Character Select shows >= 1.8 fighter rows with all controls on-screen (${evidence.join('; ')}); desktop unchanged`);
     }
 
+    // B6. Wave-4 HUD, responsive & keyboard/a11y regressions:
+    //     1) Portrait phones (360x640, 375x667, 390x844) & narrow desktop/iframe (768x520) in 4P Teams CSS
+    //        keep >= 2.5 fighter rows visible, all controls & pick banner on-screen, non-overlapping Bio overlay
+    //        dismissible via Escape, plus no horizontal overflow in Controller modal or 4P VS Splash.
+    //     2) Player badges (.tile-badge, .port-tag) pass WCAG AA contrast (>= 4.5:1) across all 4 player colors.
+    //     3) Pause modal locks background HUD with inert/aria-hidden so Tab never leaks behind it, modals trap Tab
+    //        and restore focus on Escape (including Controller key-rebind cancel), and ARIA dialog/control semantics pass.
+    {
+      const wave4Evidence = [];
+      for (const [tw, th, touch] of [[360, 640, true], [375, 667, true], [390, 844, true], [768, 520, false]]) {
+        const t = await openFrame({ viewport: { width: tw, height: th }, hasTouch: touch, isMobile: touch });
+        await t.frame.click('#btn-vs-mode');
+        await t.page.waitForTimeout(250);
+        await t.frame.evaluate(() => window.__BIZARRO_MELEE__.setTeamBattle(true, 4));
+        await t.page.waitForTimeout(250);
+        const g = await t.frame.evaluate(() => {
+          const grid = document.getElementById('css-grid');
+          const tile = grid.firstElementChild.getBoundingClientRect();
+          const rowGap = parseFloat(getComputedStyle(grid).rowGap) || 0;
+          const banner = document.querySelector('.css-pick-banner').getBoundingClientRect();
+          const offscreen = [...document.querySelectorAll('#screen-css button, #screen-css select')]
+            .filter((el) => !grid.contains(el) && !el.closest('[hidden]') && el.getClientRects().length > 0)
+            .filter((el) => {
+              const r = el.getBoundingClientRect();
+              if (el.closest('.rules-bar')) return r.bottom > innerHeight + 0.5 || r.top < -0.5;
+              return r.bottom > innerHeight + 0.5 || r.top < -0.5 || r.right > innerWidth + 0.5 || r.left < -0.5;
+            })
+            .map((el) => el.id || el.textContent.trim().slice(0, 16));
+          return {
+            rows: +(grid.clientHeight / (tile.height + rowGap)).toFixed(2),
+            gridH: grid.clientHeight,
+            bannerRight: Math.round(banner.right),
+            offscreen,
+            pageScroll: document.getElementById('screen-css').scrollHeight > innerHeight + 1,
+          };
+        });
+        assert.ok(g.rows >= 2.5, `${tw}x${th} 4P Teams CSS: fighter grid shows only ${g.rows} rows (${g.gridH}px)`);
+        assert.ok(g.bannerRight <= tw + 1, `${tw}x${th} 4P Teams CSS: pick banner overflows right (${g.bannerRight} > ${tw})`);
+        assert.deepEqual(g.offscreen, [], `${tw}x${th} 4P Teams CSS: controls off-screen ${JSON.stringify(g.offscreen)}`);
+        assert.equal(g.pageScroll, false, `${tw}x${th} 4P Teams CSS: screen overflows viewport vertically`);
+
+        // Specials & Bio overlay clears the pick banner and closes cleanly on Escape without leaving CSS.
+        await t.frame.click('#btn-css-bio-toggle');
+        await t.page.waitForTimeout(150);
+        const bioOpen = await t.frame.evaluate(() => {
+          const panel = document.getElementById('css-bio-panel').getBoundingClientRect();
+          const banner = document.querySelector('.css-pick-banner').getBoundingClientRect();
+          const toggle = document.getElementById('btn-css-bio-toggle');
+          return {
+            h: Math.round(panel.height),
+            overlapsBanner: panel.top < banner.bottom - 1,
+            expanded: toggle.getAttribute('aria-expanded'),
+          };
+        });
+        assert.ok(bioOpen.h >= 180, `${tw}x${th} Specials & Bio overlay too short (${bioOpen.h}px)`);
+        assert.equal(bioOpen.overlapsBanner, false, `${tw}x${th} Specials & Bio overlay overlaps pick banner`);
+        assert.equal(bioOpen.expanded, 'true', `${tw}x${th} Bio toggle missing aria-expanded="true"`);
+        await t.page.keyboard.press('Escape');
+        await t.frame.waitForFunction(() => !document.getElementById('css-bio-panel')?.classList.contains('bio-open'), { timeout: 3000 });
+        const bioClosed = await t.frame.evaluate(() => ({
+          screen: window.__BIZARRO_MELEE__.getState().screen,
+          expanded: document.getElementById('btn-css-bio-toggle')?.getAttribute('aria-expanded'),
+          activeId: document.activeElement?.id || '',
+        }));
+        assert.equal(bioClosed.screen, 'css', `${tw}x${th} Escape on open Bio overlay must stay on CSS`);
+        assert.equal(bioClosed.expanded, 'false', `${tw}x${th} Escape must reset aria-expanded="false"`);
+        assert.equal(bioClosed.activeId, 'btn-css-bio-toggle', `${tw}x${th} Escape must return focus to Bio toggle`);
+
+        if (touch && tw <= 390) {
+          // Controller modal has zero horizontal overflow on narrow portrait phones
+          await t.frame.evaluate(() => window.__BIZARRO_MELEE__.openScreen('controller'));
+          await t.page.waitForTimeout(180);
+          const ctrlOverflow = await t.frame.evaluate(() => {
+            const card = document.querySelector('#screen-controller .modal-card');
+            const cr = card.getBoundingClientRect();
+            const sel = document.getElementById('sel-pad-profile').getBoundingClientRect();
+            return { overflowPx: card.scrollWidth - card.clientWidth, selRightDiff: Math.round(sel.right - cr.right) };
+          });
+          assert.ok(ctrlOverflow.overflowPx <= 1, `${tw}x${th} Controller modal overflows horizontally by ${ctrlOverflow.overflowPx}px`);
+          assert.ok(ctrlOverflow.selRightDiff <= 1, `${tw}x${th} Controller Layout select overflows modal right by ${ctrlOverflow.selRightDiff}px`);
+
+          // 4P VS Splash fits horizontally inside narrow portrait viewports
+          await t.frame.evaluate(() => {
+            window.__BIZARRO_MELEE__.setTeamBattle(false, 4);
+            window.__BIZARRO_MELEE__.startMode('vs-stock', 'arguefield');
+            const m = window.__BIZARRO_MELEE__.getMatch();
+            if (m) { m.status = 'intro'; m.introTimer = 90; }
+          });
+          await t.frame.waitForFunction(() => !document.getElementById('hud-vs-splash')?.hidden, { timeout: 3000 });
+          const vsBox = await t.frame.evaluate(() => {
+            const el = document.getElementById('hud-vs-splash');
+            const r = el.getBoundingClientRect();
+            return { hidden: el.hidden, width: Math.round(r.width), left: Math.round(r.left), right: Math.round(r.right), vw: window.innerWidth };
+          });
+          assert.ok(!vsBox.hidden && vsBox.width > 100 && vsBox.left >= 0 && vsBox.right <= tw + 1,
+            `${tw}x${th} 4P VS Splash missing or overflows viewport: ${JSON.stringify(vsBox)}`);
+        }
+        wave4Evidence.push(`${tw}x${th} ${g.rows} rows`);
+        await t.ctx.close();
+      }
+
+      // Contrast + Modal Focus Containment + ARIA Semantics verification
+      const a11y = await openFrame({ viewport: { width: 1280, height: 720 } });
+      await a11y.frame.click('#btn-vs-mode');
+      await a11y.page.waitForTimeout(200);
+      await a11y.frame.evaluate(() => window.__BIZARRO_MELEE__.setTeamBattle(true, 4));
+      await a11y.page.waitForTimeout(200);
+
+      const badgeContrasts = await a11y.frame.evaluate(() => {
+        const parse = (s) => {
+          const m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(s || '');
+          return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+        };
+        const lum = ([r, g, b]) => {
+          const f = (v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const ratio = (c1, c2) => {
+          const l1 = lum(c1), l2 = lum(c2);
+          return +((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)).toFixed(2);
+        };
+        return [...document.querySelectorAll('#screen-css .tile-badge, #screen-css .port-tag')].map((el) => {
+          const cs = getComputedStyle(el);
+          return { cls: el.className, text: el.textContent.trim(), ratio: ratio(parse(cs.color), parse(cs.backgroundColor)) };
+        });
+      });
+      assert.ok(badgeContrasts.length >= 8, `Expected >= 8 4P player badges, got ${badgeContrasts.length}`);
+      for (const b of badgeContrasts) {
+        assert.ok(b.ratio >= 4.5, `Low contrast on ${b.cls} "${b.text}": ${b.ratio}:1 < 4.5:1`);
+      }
+
+      const ariaCheck = await a11y.frame.evaluate(() => {
+        const errs = [];
+        if (document.getElementById('css-grid')?.getAttribute('role') === 'grid') errs.push('#css-grid still uses invalid role="grid"');
+        for (const m of document.querySelectorAll('.screen-modal')) {
+          if (m.getAttribute('role') !== 'dialog' || m.getAttribute('aria-modal') !== 'true') errs.push(`#${m.id} missing dialog/aria-modal`);
+          const lblId = m.getAttribute('aria-labelledby');
+          if (!lblId || !document.getElementById(lblId)) errs.push(`#${m.id} missing valid aria-labelledby`);
+        }
+        for (const s of document.querySelectorAll('#css-ports select')) {
+          if (!s.getAttribute('aria-label')) errs.push('CPU level <select> missing aria-label');
+        }
+        if (!document.getElementById('btn-active-port-0')?.hasAttribute('aria-pressed')) errs.push('port-tab missing aria-pressed');
+        return errs;
+      });
+      assert.deepEqual(ariaCheck, [], `ARIA semantic check failed: ${JSON.stringify(ariaCheck)}`);
+
+      // Pause modal opened via Escape in Training Lab traps Tab inside #screen-pause and sets #screen-hud inert
+      await a11y.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.startMode('training', 'arguefield');
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        m.status = 'playing'; m.introTimer = 0;
+      });
+      await a11y.page.waitForTimeout(200);
+      await a11y.page.keyboard.press('Escape');
+      await a11y.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'pause', { timeout: 3000 });
+      const pauseInit = await a11y.frame.evaluate(() => ({
+        hudInert: Boolean(document.getElementById('screen-hud')?.inert),
+        hudAriaHidden: document.getElementById('screen-hud')?.getAttribute('aria-hidden'),
+        activeId: document.activeElement?.id || '',
+        inPause: Boolean(document.getElementById('screen-pause')?.contains(document.activeElement)),
+      }));
+      assert.equal(pauseInit.hudInert, true, 'Background HUD must be inert while Pause modal is open');
+      assert.equal(pauseInit.hudAriaHidden, 'true', 'Background HUD must be aria-hidden while Pause modal is open');
+      assert.equal(pauseInit.inPause, true, `Focus must move into Pause modal on Escape, got "${pauseInit.activeId}"`);
+
+      for (let i = 0; i < 18; i++) {
+        await a11y.page.keyboard.press('Tab');
+        await a11y.page.waitForTimeout(25);
+        const inside = await a11y.frame.evaluate(() => ({
+          id: document.activeElement?.id || document.activeElement?.tagName,
+          inPause: Boolean(document.getElementById('screen-pause')?.contains(document.activeElement)),
+        }));
+        assert.equal(inside.inPause, true, `Tab #${i + 1} escaped Pause modal to "${inside.id}"`);
+      }
+      await a11y.page.keyboard.press('Shift+Tab');
+      await a11y.page.waitForTimeout(30);
+      assert.equal(
+        await a11y.frame.evaluate(() => Boolean(document.getElementById('screen-pause')?.contains(document.activeElement))),
+        true,
+        'Shift+Tab must remain trapped inside Pause modal'
+      );
+
+      // Resuming clears inert/aria-hidden on HUD
+      await a11y.page.keyboard.press('Escape');
+      await a11y.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'match', { timeout: 3000 });
+      const resumedHud = await a11y.frame.evaluate(() => ({
+        hudInert: Boolean(document.getElementById('screen-hud')?.inert),
+        hudAriaHidden: document.getElementById('screen-hud')?.getAttribute('aria-hidden'),
+      }));
+      assert.equal(resumedHud.hudInert, false, 'Resuming match must clear inert on HUD');
+      assert.equal(resumedHud.hudAriaHidden, null, 'Resuming match must clear aria-hidden on HUD');
+
+      // Title -> Settings via keyboard Enter moves focus into Settings; Escape returns focus to #btn-settings-open
+      await a11y.frame.locator('#btn-hud-pause').click();
+      await a11y.page.waitForTimeout(120);
+      await a11y.frame.locator('#btn-pause-title').click();
+      await a11y.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'title', { timeout: 3000 });
+      await a11y.frame.locator('#btn-settings-open').focus();
+      await a11y.page.keyboard.press('Enter');
+      await a11y.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'settings', { timeout: 3000 });
+      const inSettings = await a11y.frame.evaluate(() => Boolean(document.getElementById('screen-settings')?.contains(document.activeElement)));
+      assert.equal(inSettings, true, 'Opening Settings via keyboard must move focus into Settings dialog');
+      await a11y.page.keyboard.press('Escape');
+      await a11y.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'title', { timeout: 3000 });
+      const backTrigger = await a11y.frame.evaluate(() => document.activeElement?.id || '');
+      assert.equal(backTrigger, 'btn-settings-open', `Closing Settings via Escape must restore focus to btn-settings-open, got "${backTrigger}"`);
+
+      // Controller key-rebind Escape preserves focus on the rebind button instead of dropping to BODY
+      await a11y.frame.locator('#btn-controller-open').click();
+      await a11y.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'controller', { timeout: 3000 });
+      await a11y.frame.locator('#ctrl-rebind-list .rebind-btn').first().click();
+      await a11y.page.waitForTimeout(60);
+      await a11y.page.keyboard.press('Escape');
+      await a11y.page.waitForTimeout(100);
+      const afterRebindCancel = await a11y.frame.evaluate(() => ({
+        screen: window.__BIZARRO_MELEE__.getState().screen,
+        act: document.activeElement?.dataset?.rebindAction || '',
+      }));
+      assert.equal(afterRebindCancel.screen, 'controller', 'Cancelling rebind with Escape must stay on Controller screen');
+      assert.equal(afterRebindCancel.act, 'attack', `Cancelling rebind must preserve focus on Attack button, got "${afterRebindCancel.act}"`);
+      await a11y.ctx.close();
+
+      console.log(`PASS: Wave-4 responsive CSS/VS-Splash/Controller (${wave4Evidence.join('; ')}), 4P badge contrast >= 4.5:1 (min ${Math.min(...badgeContrasts.map((b) => b.ratio))}:1), modal focus trap/restore & ARIA semantics verified`);
+    }
+
     // C. Denied localStorage still plays
     const noStore = await openFrame({}, true, false);
     await noStore.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
