@@ -1,5 +1,9 @@
 const STORAGE_PREFIX = 'bizarro-melee:v1:';
 const SAVE_INTERVAL_MS = 1600;
+// A failed host save is retried with doubling waits (2s, 4s, 8s, 16s) and then dropped until the next
+// snapshot. Without localStorage the host copy is the only one, so one dropped save loses progress.
+const SAVE_RETRY_MS = 2000;
+const SAVE_MAX_ATTEMPTS = 5;
 // Boot awaits init and the save loads before the frame loop starts, so a host call that never settles
 // must not hold the game hostage. Long enough that only a stalled host trips it.
 const HOST_TIMEOUT_MS = 5000;
@@ -59,7 +63,9 @@ function lobbyKey(data) {
   return typeof data === 'string' ? data : typeof data?.lobbyId === 'string' ? data.lobbyId : null;
 }
 
-export function createDpadBridge({ hostTimeoutMs = HOST_TIMEOUT_MS } = {}) {
+export function createDpadBridge({
+  hostTimeoutMs = HOST_TIMEOUT_MS, saveIntervalMs = SAVE_INTERVAL_MS, saveRetryMs = SAVE_RETRY_MS,
+} = {}) {
   const memory = new Map();
   const saves = new Map();
   const readyPeers = new Set();
@@ -279,9 +285,12 @@ export function createDpadBridge({ hostTimeoutMs = HOST_TIMEOUT_MS } = {}) {
 
   async function flushSaves() {
     if (saveInFlight || saveTimer || !sdk?.saves?.save) return;
-    const next = [...saves].find(([, entry]) => entry.dirty && entry.queued);
-    if (!next) return;
-    const wait = SAVE_INTERVAL_MS - (Date.now() - lastSend);
+    const queued = [...saves].filter(([, entry]) => entry.dirty && entry.queued);
+    if (!queued.length) return;
+    const now = Date.now();
+    const next = queued.find(([, entry]) => entry.retryAt <= now);
+    const backoff = next ? 0 : Math.min(...queued.map(([, entry]) => entry.retryAt)) - now;
+    const wait = Math.max(saveIntervalMs - (now - lastSend), backoff);
     if (wait > 0) {
       saveTimer = setTimeout(() => {
         saveTimer = null;
@@ -305,7 +314,11 @@ export function createDpadBridge({ hostTimeoutMs = HOST_TIMEOUT_MS } = {}) {
       entry.receipts = [];
       entry.dirty = false;
       entry.queued = false;
+      entry.failures = 0;
       removeLocal('dirty:save:' + slot);
+    } else if (entry.raw === sent && !entry.queued && ++entry.failures < SAVE_MAX_ATTEMPTS) {
+      entry.queued = true;
+      entry.retryAt = Date.now() + saveRetryMs * 2 ** (entry.failures - 1);
     }
     if (entry.queued) {
       saves.delete(slot);
@@ -323,7 +336,7 @@ export function createDpadBridge({ hostTimeoutMs = HOST_TIMEOUT_MS } = {}) {
       writeLocal('dirty:save:' + slot, '1');
       let entry = saves.get(slot);
       if (!entry) {
-        entry = { raw, dirty: true, queued: true, receipts: [] };
+        entry = { raw, dirty: true, queued: true, receipts: [], failures: 0, retryAt: 0 };
         saves.set(slot, entry);
       }
       if (entry.raw !== raw) {
@@ -334,6 +347,13 @@ export function createDpadBridge({ hostTimeoutMs = HOST_TIMEOUT_MS } = {}) {
       entry.raw = raw;
       entry.dirty = true;
       entry.queued = true;
+      entry.failures = 0;
+      entry.retryAt = 0;
+      // A pending retry backoff must not hold back a fresh snapshot.
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
       const receipt = !local && typeof sdk?.saves?.save === 'function'
         ? new Promise((resolve) => entry.receipts.push(resolve))
         : { saved: true, durable: local };
