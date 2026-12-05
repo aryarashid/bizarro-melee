@@ -44,6 +44,9 @@ function buildClassicGauntlet(excludeFighterId = null) {
   ];
 }
 const $ = (id) => document.getElementById(id);
+// Hitboxes drawn for a match in the given mode. Training has its own toggle so opening it never
+// rewrites the saved setting that every other mode uses.
+const hitboxesShown = (mode = app.match?.mode) => (mode === MODE.TRAINING ? app.trainingHitboxes : app.hitboxesVisible);
 
 const canvas3d = $('game-canvas-3d');
 const canvas2d = $('game-canvas');
@@ -78,7 +81,9 @@ const app = {
   classicRoundBaseScore: 0,
   classicRunCleared: false,
   classicGauntlet: buildClassicGauntlet('faux'),
+  // The saved Settings toggle. Training Lab uses its own session-only trainingHitboxes instead.
   hitboxesVisible: false,
+  trainingHitboxes: true,
   shakeEnabled: true,
   flashEnabled: true,
   rumbleEnabled: true,
@@ -947,7 +952,7 @@ function launchConfiguredMatch(onlineCfg = null) {
     timeSeconds,
     itemFrequency,
     players,
-    hitboxesVisible: app.hitboxesVisible,
+    hitboxesVisible: hitboxesShown(app.selectedMode),
     classicRound: app.classicStep + 1,
     ...extraConfig,
   });
@@ -997,7 +1002,7 @@ function buildMatchHud(match) {
       $('train-telemetry').className = 'train-telemetry';
     }
   }
-  $('btn-hud-hitboxes').textContent = `Hitboxes: ${app.hitboxesVisible ? 'On' : 'Off'}`;
+  $('btn-hud-hitboxes').textContent = `Hitboxes: ${hitboxesShown(match.mode) ? 'On' : 'Off'}`;
 
   const isKoTargetEvent = match.mode === EVENT_MODE() && (match.koTarget || 0) > 0;
   const showSpecialMeter = match.mode === MODE.HOMERUN || match.mode === MODE.TARGETS || match.mode === MODE.MULTIMAN || isKoTargetEvent;
@@ -2669,7 +2674,7 @@ function wireUi() {
   $('btn-targets').addEventListener('click', () => openCssFor(MODE.TARGETS, 'BREAK THE TARGETS', false, 'Start Targets →'));
   $('btn-homerun').addEventListener('click', () => openCssFor(MODE.HOMERUN, 'HOME-RUN DERBY', false, 'Launch Derby →'));
   $('btn-multiman').addEventListener('click', () => openCssFor(MODE.MULTIMAN, 'MULTI-MAN BRAWL', false, 'Fight 25 Interns →'));
-  $('btn-training').addEventListener('click', () => { app.hitboxesVisible = true; $('inp-hitboxes').checked = true; openCssFor(MODE.TRAINING, 'TRAINING LAB', false, 'Stage Select →'); });
+  $('btn-training').addEventListener('click', () => { app.trainingHitboxes = true; openCssFor(MODE.TRAINING, 'TRAINING LAB', false, 'Stage Select →'); });
 
   $('btn-online').addEventListener('click', () => { sound.unlock(); sound.playUi('select'); refreshOnlineUi(); showScreen('online'); });
   $('btn-leaderboards').addEventListener('click', () => { sound.unlock(); sound.playUi('select'); showScreen('records'); openRecordsBoard('homerun-distance'); });
@@ -2988,7 +2993,12 @@ function wireUi() {
   $('inp-sfx-vol').addEventListener('input', (e) => { sound.setSfxVolume(Number(e.target.value)); persistSettings(); });
   $('inp-music-vol').addEventListener('input', (e) => { sound.setMusicVolume(Number(e.target.value)); persistSettings(); });
   $('inp-mute').addEventListener('change', (e) => { sound.setMuted(e.target.checked); syncMuteUi(e.target.checked); persistSettings(); });
-  $('inp-hitboxes').addEventListener('change', (e) => { app.hitboxesVisible = e.target.checked; persistSettings(); });
+  $('inp-hitboxes').addEventListener('change', (e) => {
+    app.hitboxesVisible = e.target.checked;
+    // Settings opened from the Training pause menu should still affect the match on screen.
+    if (app.match?.mode === MODE.TRAINING) app.trainingHitboxes = e.target.checked;
+    persistSettings();
+  });
   $('inp-shake').addEventListener('change', (e) => { app.shakeEnabled = e.target.checked; persistSettings(); });
   $('inp-flash')?.addEventListener('change', (e) => { app.flashEnabled = e.target.checked; persistSettings(); });
   $('inp-rumble')?.addEventListener('change', (e) => { app.rumbleEnabled = e.target.checked; persistSettings(); });
@@ -2996,16 +3006,21 @@ function wireUi() {
   // HUD / Pause / Results
   $('btn-hud-pause').addEventListener('click', () => togglePause(true));
   const syncHitboxLabels = () => {
-    const label = `Hitboxes: ${app.hitboxesVisible ? 'On' : 'Off'}`;
+    const label = `Hitboxes: ${hitboxesShown() ? 'On' : 'Off'}`;
     if ($('btn-hud-hitboxes')) $('btn-hud-hitboxes').textContent = label;
     if ($('btn-pause-hitboxes')) $('btn-pause-hitboxes').textContent = label;
   };
-  $('btn-hud-hitboxes').addEventListener('click', () => {
-    app.hitboxesVisible = !app.hitboxesVisible;
-    $('inp-hitboxes').checked = app.hitboxesVisible;
+  const toggleHitboxes = () => {
+    if (app.match?.mode === MODE.TRAINING) {
+      app.trainingHitboxes = !app.trainingHitboxes;
+    } else {
+      app.hitboxesVisible = !app.hitboxesVisible;
+      $('inp-hitboxes').checked = app.hitboxesVisible;
+      persistSettings();
+    }
     syncHitboxLabels();
-    persistSettings();
-  });
+  };
+  $('btn-hud-hitboxes').addEventListener('click', toggleHitboxes);
   $('btn-hud-reset').addEventListener('click', resetTrainingPositions);
 
   $('btn-pause-resume').addEventListener('click', () => togglePause(false));
@@ -3015,12 +3030,7 @@ function wireUi() {
     if (app.selectedMode === MODE.CLASSIC) app.classicScore = app.classicRoundBaseScore;
     launchConfiguredMatch();
   });
-  $('btn-pause-hitboxes').addEventListener('click', () => {
-    app.hitboxesVisible = !app.hitboxesVisible;
-    $('inp-hitboxes').checked = app.hitboxesVisible;
-    syncHitboxLabels();
-    persistSettings();
-  });
+  $('btn-pause-hitboxes').addEventListener('click', toggleHitboxes);
   const exitMatchToSelect = () => {
     const wasOnline = app.match?.mode === MODE.ONLINE || app.selectedMode === MODE.ONLINE;
     const wasEvent = app.match?.mode === EVENT_MODE() || app.selectedMode === EVENT_MODE();
@@ -3142,7 +3152,7 @@ function togglePause(pause, pauserPort = null) {
       $('btn-pause-mute').textContent = `Sound: ${sound.isMuted() ? 'Off' : 'On'}`;
     }
     if ($('btn-pause-hitboxes')) {
-      $('btn-pause-hitboxes').textContent = `Hitboxes: ${app.hitboxesVisible ? 'On' : 'Off'}`;
+      $('btn-pause-hitboxes').textContent = `Hitboxes: ${hitboxesShown() ? 'On' : 'Off'}`;
     }
     const isTraining = app.match.mode === MODE.TRAINING;
     if ($('pause-training-controls')) $('pause-training-controls').hidden = !isTraining;
@@ -3332,7 +3342,7 @@ function frameLoop(now) {
       : app.attractMatch);
   const reduced = isReducedMotion();
   renderer3d.render(activeMatch, {
-    showHitboxes: !app.stagePreviewMatch && app.hitboxesVisible && (app.screen === 'match' || app.screen === 'pause'),
+    showHitboxes: !app.stagePreviewMatch && hitboxesShown(activeMatch?.mode) && (app.screen === 'match' || app.screen === 'pause'),
     shakeEnabled: !app.stagePreviewMatch && app.shakeEnabled && !reduced,
     flashEnabled: !app.stagePreviewMatch && app.flashEnabled && !reduced,
     reducedMotion: reduced,
@@ -3391,6 +3401,7 @@ async function boot() {
       eventCount: EVENTS.length,
       teamBattle: app.teamBattle,
       hitboxesVisible: app.hitboxesVisible,
+      hitboxesShown: hitboxesShown(),
       gfx: renderer3d.isActive() ? '3d' : '2d',
     }),
     getMatch: () => app.match,
