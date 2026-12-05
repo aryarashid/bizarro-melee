@@ -2230,6 +2230,21 @@ async function runBrowserProof() {
           assert.ok(panned > 20, `${tag}: Training bar did not pan on touch drag (scrollLeft ${panned})`);
         }
         if (tw === 390) await t.page.screenshot({ path: path.join(OUT_DIR, '13-touch-training-390.png') });
+        // Home-Run / Targets meter sits under the taller touch top row without touching it.
+        await t.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('homerun'));
+        await t.page.waitForTimeout(900);
+        const hr = await t.frame.evaluate(() => {
+          const R = (el) => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
+          const meter = document.getElementById('hud-homerun');
+          if (meter.hidden) return { shown: false };
+          const m = R(meter);
+          const hit = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 1 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 1;
+          const others = ['hud-timer', 'hud-mode-info', 'btn-hud-pause'].map((id) => [id, R(document.getElementById(id))]);
+          return { shown: true, touch: document.body.dataset.touch, hits: others.filter(([, r]) => hit(m, r)).map(([id]) => id) };
+        });
+        assert.ok(hr.shown, `${tag}: Home-Run meter should show`);
+        assert.equal(hr.touch, '1', `${tag}: Home-Run should be in touch play`);
+        assert.deepEqual(hr.hits, [], `${tag}: Home-Run meter overlaps ${JSON.stringify(hr.hits)}`);
         evidence.push(`${tag} pause ${tr.hudBtns.find(([id]) => id === 'btn-hud-pause').slice(1).join('x')}${panned ? `, bar pans ${Math.round(panned)}px` : ''}`);
         await t.ctx.close();
       }
@@ -2244,7 +2259,7 @@ async function runBrowserProof() {
       assert.ok(dg.barCtl.every(([, left]) => left >= 0), `Desktop Training bar clipped: ${JSON.stringify(dg.barCtl)}`);
       assert.deepEqual(dg.issues, [], `Desktop Training overlap ${JSON.stringify(dg.issues)}`);
       await d.ctx.close();
-      console.log(`PASS: Touch targets >= 44px, no HUD/touch overlap, Training bar on-screen & pannable (${evidence.join('; ')}); desktop unchanged`);
+      console.log(`PASS: Touch targets >= 44px, no HUD/touch overlap, Training bar on-screen & pannable, Home-Run meter clear (${evidence.join('; ')}); desktop unchanged`);
     }
 
     // C. Denied localStorage still plays
