@@ -816,7 +816,8 @@ html, body {
   align-items: center;
   gap: 4px 12px;
   padding: 5px 14px;
-  border-radius: 999px;
+  /* Half the one-row height: a pill on one row, a rounded box if a long remap forces a wrap. */
+  border-radius: 15px;
   background: rgba(10, 8, 24, 0.86);
   border: 1px solid rgba(255, 255, 255, 0.2);
   color: #f4f2ff;
@@ -1509,6 +1510,12 @@ body[data-mode="training"] .hud-tech-feed {
   .css-grid { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); }
   .hud-card { min-width: 142px; padding: 6px 10px; }
   .hud-card canvas { width: 38px; height: 38px; }
+}
+
+/* Narrow desktop / embedded iframe (768-1024px): compact the keyboard cue so it stays one row,
+   including CUSTOM KEYS. Very long remaps may still wrap; the 15px radius keeps that tidy. */
+@media (max-width: 1024px) {
+  .hud-kb-cue { gap: 4px 8px; padding: 5px 10px; font-size: 0.72rem; }
 }
 
 @media (max-width: 560px) {

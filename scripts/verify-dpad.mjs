@@ -5,7 +5,8 @@
  *   1. Roster, stage, and Melee knockback physics unit tests (Node ESM).
  *   2. Headless simulation tests (movement, wavedash, combat, Home-Run Derby, Master Mitt).
  *   3. Reproducible dpad ZIP build + cross-origin iframe CSP/sandbox Playwright proof
- *      (desktop 1280x720, mobile portrait 390x844, legacy opaque sandbox, denied localStorage,
+ *      (desktop 1280x720, narrow desktop/iframe 768x520 + 960x540 keyboard cue, mobile portrait 390x844,
+ *       legacy opaque sandbox, denied localStorage,
  *       zero external requests, zero console errors, screenshots for visual review).
  */
 
@@ -1580,6 +1581,62 @@ async function runKeyboardCueBrowserChecks(openFrame) {
     assert.notEqual(after.status, 'paused');
     await hp.ctx.close();
     console.log('PASS: Keyboard cue suppressed with a gamepad and hidden on mid-cue hot-plug (no pause edge)');
+  }
+
+  // 5. Narrow desktop / embedded iframe viewports: one row, no clipping or overflow, no HUD overlap,
+  //    still inert (pointer-events none, aria-hidden, no focusables). A very long remap may wrap,
+  //    but must stay inside the viewport without splitting an item or touching the HUD.
+  {
+    const cueLayout = (frame) => frame.evaluate(() => {
+      const el = document.getElementById('hud-kb-cue');
+      const r = el.getBoundingClientRect();
+      return {
+        left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom),
+        w: Math.round(r.width), h: Math.round(r.height), vw: innerWidth, vh: innerHeight,
+        overflowX: el.scrollWidth - el.clientWidth,
+        overflowY: el.scrollHeight - el.clientHeight,
+        splitItems: [...el.children].filter((c) => c.getClientRects().length !== 1).map((c) => c.textContent.trim()),
+        ariaHidden: el.getAttribute('aria-hidden'),
+      };
+    });
+    const REMAP = { keyBinds: { attack: ['KeyZ'], special: ['KeyX'], jump: ['KeyC'], shield: ['ShiftLeft'] } };
+    const LONG_REMAP = { keyBinds: { attack: ['NumpadEnter'], special: ['Backspace'], jump: ['ControlRight'], shield: ['ShiftRight'] } };
+    const configs = [
+      { name: 'default', cfg: null, text: DEFAULT_TEXT, oneRow: true },
+      { name: 'custom', cfg: REMAP, text: 'CUSTOM KEYS Move WASD / Arrows Jump W / C Attack Z Special X Shield Shift Pause Esc', oneRow: true },
+      { name: 'tapJump-off', cfg: { tapJump: false }, text: 'KEYS Move WASD / Arrows Jump Space Attack J Special K Shield L Pause Esc', oneRow: true },
+      { name: 'long-remap', cfg: LONG_REMAP, text: 'CUSTOM KEYS Move WASD / Arrows Jump W / R-Ctrl Attack Num Enter Special Backspace Shield R-Shift Pause Esc', oneRow: false },
+    ];
+    const evidence = [];
+    for (const [vw, vh] of [[768, 520], [960, 540]]) {
+      for (const c of configs) {
+        if (!c.oneRow && vw !== 768) continue;
+        const s = await openFrame({ viewport: { width: vw, height: vh }, ...(c.cfg ? { __initScript: seedController(c.cfg) } : {}) });
+        await clickQuickFight(s.frame);
+        const tag = `${vw}x${vh} ${c.name}`;
+        const st = await cueState(s.frame);
+        assert.equal(st.status, 'intro', `${tag}: Quick Fight should start in intro`);
+        assert.equal(st.hidden, false, `${tag}: cue must show`);
+        assert.equal(st.text, c.text, `${tag}: cue text`);
+        assert.equal(st.pointerEvents, 'none', `${tag}: cue must not capture pointer`);
+        assert.equal(st.focusInside, false, `${tag}: cue must not hold focus`);
+        assert.equal(st.focusables, 0, `${tag}: cue must have no focusables`);
+        const lay = await cueLayout(s.frame);
+        assert.equal(lay.ariaHidden, 'true', `${tag}: cue must stay aria-hidden`);
+        assert.ok(lay.left >= 0 && lay.right <= lay.vw && lay.top >= 0 && lay.bottom <= lay.vh,
+          `${tag}: cue clipped by viewport (${JSON.stringify(lay)})`);
+        assert.ok(lay.overflowX <= 0 && lay.overflowY <= 0, `${tag}: cue content overflows its box (${JSON.stringify(lay)})`);
+        assert.deepEqual(lay.splitItems, [], `${tag}: cue items must never break mid-item`);
+        if (c.oneRow) assert.ok(lay.h <= 40, `${tag}: cue must stay one row (${lay.w}x${lay.h})`);
+        else assert.ok(lay.h <= 64, `${tag}: long remap may wrap to at most two rows (${lay.w}x${lay.h})`);
+        const ov = await cueOverlaps(s.frame);
+        assert.deepEqual(ov.hit, [], `${tag}: cue overlaps HUD: ${ov.hit.join(', ')}`);
+        evidence.push(`${tag} ${lay.w}x${lay.h}`);
+        await s.page.screenshot({ path: path.join(OUT_DIR, `17-kb-cue-${vw}x${vh}-${c.name}.png`) });
+        await s.ctx.close();
+      }
+    }
+    console.log(`PASS: Keyboard cue fits narrow viewports without clipping or HUD overlap (${evidence.join('; ')})`);
   }
 }
 
