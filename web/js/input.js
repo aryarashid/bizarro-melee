@@ -461,7 +461,7 @@ export class InputManager {
         const codes = Array.isArray(binding) ? binding : [binding];
         const valid = group === 'padBinds' ? (v) => Number.isInteger(v) && v >= 0 && v < 128 :
           (v) => typeof v === 'string' && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(v);
-        if (codes.every(valid)) this.config[group][action] = [...new Set(codes)];
+        if (codes.length > 0 && codes.every(valid)) this.config[group][action] = [...new Set(codes)];
       }
     }
     this.boundKeys = new Set(Object.values(this.config.keyBinds).flat());
@@ -555,6 +555,11 @@ export class InputManager {
       if (patch[k] && !this.touch[k]) this.touchTaps.add(k);
       this.touch[k] = !!patch[k];
     }
+  }
+
+  clearTouch() {
+    this.touch = createEmptyInput();
+    this.touchTaps.clear();
   }
 
   getInputMode() {

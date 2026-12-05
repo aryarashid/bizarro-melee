@@ -4,6 +4,7 @@ const SAVE_INTERVAL_MS = 1600;
 // snapshot. Without localStorage the host copy is the only one, so one dropped save loses progress.
 const SAVE_RETRY_MS = 2000;
 const SAVE_MAX_ATTEMPTS = 5;
+const DIRTY_LEASE_MS = 10000;
 // Boot awaits init and the save loads before the frame loop starts, so a host call that never settles
 // must not hold the game hostage. Long enough that only a stalled host trips it.
 const HOST_TIMEOUT_MS = 5000;
@@ -40,10 +41,14 @@ const safeCall = async (object, key, args = [], fallback = null) => {
 function parsed(value) {
   try {
     const data = typeof value === 'string' ? JSON.parse(value) : value;
-    return data && typeof data === 'object' ? data : null;
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
   } catch {
     return null;
   }
+}
+
+function plainObj(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
 function playerProfile(player) {
@@ -65,9 +70,14 @@ function lobbyKey(data) {
 
 export function createDpadBridge({
   hostTimeoutMs = HOST_TIMEOUT_MS, saveIntervalMs = SAVE_INTERVAL_MS, saveRetryMs = SAVE_RETRY_MS,
+  dirtyLeaseMs = DIRTY_LEASE_MS,
 } = {}) {
+  const bridgeId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  let dirtySeq = 0;
   const memory = new Map();
+  const unpersisted = new Set();
   const saves = new Map();
+  const recoveryTimers = new Map();
   const readyPeers = new Set();
   const users = new Map();
   let sdk = null;
@@ -105,28 +115,42 @@ export function createDpadBridge({
   }
 
   function readLocal(key) {
-    if (memory.has(key)) return memory.get(key);
-    try {
-      return globalThis.window?.localStorage?.getItem(STORAGE_PREFIX + key) ?? null;
-    } catch {
-      return null;
+    if (!unpersisted.has(key)) {
+      try {
+        const storage = globalThis.window?.localStorage;
+        if (storage) {
+          const val = storage.getItem(STORAGE_PREFIX + key);
+          if (val == null) memory.delete(key);
+          else memory.set(key, val);
+          return val ?? null;
+        }
+      } catch {
+        // Fall back to the in-memory copy when storage is denied.
+      }
     }
+    return memory.has(key) ? memory.get(key) : null;
   }
 
   function writeLocal(key, value) {
     memory.set(key, value);
     try {
       const storage = globalThis.window?.localStorage;
-      if (!storage) return false;
+      if (!storage) {
+        unpersisted.add(key);
+        return false;
+      }
       storage.setItem(STORAGE_PREFIX + key, value);
+      unpersisted.delete(key);
       return true;
     } catch {
+      unpersisted.add(key);
       return false;
     }
   }
 
   function removeLocal(key) {
     memory.delete(key);
+    unpersisted.delete(key);
     try {
       globalThis.window?.localStorage?.removeItem(STORAGE_PREFIX + key);
     } catch {
@@ -266,16 +290,135 @@ export function createDpadBridge({
     return player ? { ...player } : null;
   }
 
+  function parseDirtyMarker(raw) {
+    if (raw == null) return null;
+    if (raw === '1') return { owner: null, token: null, expiresAt: 0, legacy: true };
+    const data = parsed(raw);
+    if (!data || typeof data.token !== 'string' || !data.token) {
+      return { owner: null, token: null, expiresAt: 0, legacy: true };
+    }
+    const expiresAt = typeof data.expiresAt === 'number' && Number.isFinite(data.expiresAt) ? data.expiresAt : 0;
+    return {
+      owner: typeof data.owner === 'string' ? data.owner : null,
+      token: data.token,
+      expiresAt,
+      legacy: false,
+    };
+  }
+
+  function readDirtyMarker(slot) {
+    return parseDirtyMarker(readLocal('dirty:save:' + slot));
+  }
+
+  function writeDirtyMarker(slot, token, leaseMs = dirtyLeaseMs) {
+    return writeLocal('dirty:save:' + slot, JSON.stringify({
+      owner: bridgeId,
+      token,
+      expiresAt: leaseMs > 0 ? Date.now() + leaseMs : 0,
+    }));
+  }
+
+  function clearRecoveryTimer(slot) {
+    const t = recoveryTimers.get(slot);
+    if (t) {
+      clearTimeout(t);
+      recoveryTimers.delete(slot);
+    }
+  }
+
+  function isForeignActiveLease(marker, now = Date.now()) {
+    return Boolean(marker && !marker.legacy && marker.owner && marker.owner !== bridgeId && marker.expiresAt > now);
+  }
+
+  function releaseDirtyLeases() {
+    for (const [slot, entry] of saves) {
+      if (!entry.dirty || !entry.dirtyToken) continue;
+      const marker = readDirtyMarker(slot);
+      if (marker && marker.token === entry.dirtyToken) {
+        writeDirtyMarker(slot, entry.dirtyToken, 0);
+      }
+    }
+  }
+
+  if (typeof globalThis.window?.addEventListener === 'function') {
+    globalThis.window.addEventListener('pagehide', releaseDirtyLeases);
+  }
+
+  function scheduleDirtyRecovery(slot, waitMs) {
+    clearRecoveryTimer(slot);
+    const delay = Math.max(5, Math.min(dirtyLeaseMs + 50, Math.ceil(waitMs) + 5));
+    const t = setTimeout(() => {
+      recoveryTimers.delete(slot);
+      if (saves.get(slot)?.dirty) return;
+      const marker = readDirtyMarker(slot);
+      if (!marker) return;
+      if (isForeignActiveLease(marker)) {
+        scheduleDirtyRecovery(slot, marker.expiresAt - Date.now());
+        return;
+      }
+      const latest = parsed(readLocal('save:' + slot));
+      if (!latest) {
+        removeLocal('dirty:save:' + slot);
+        return;
+      }
+      claimAndQueueDirty(slot, JSON.stringify(latest));
+    }, delay);
+    if (typeof t?.unref === 'function') t.unref();
+    recoveryTimers.set(slot, t);
+  }
+
+  function claimAndQueueDirty(slot, raw) {
+    if (saves.get(slot)?.dirty) return;
+    clearRecoveryTimer(slot);
+    const token = `${bridgeId}:${++dirtySeq}`;
+    const marked = writeDirtyMarker(slot, token);
+    saves.set(slot, {
+      raw, dirty: true, queued: true, receipts: [], failures: 0, retryAt: 0,
+      dirtyToken: marked ? token : null,
+    });
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    void flushSaves();
+  }
+
+  function handleDirtyOnLoad(slot, localObj) {
+    const marker = readDirtyMarker(slot);
+    if (!marker) return;
+    if (isForeignActiveLease(marker)) {
+      // Another live tab owns this flush; defer recovery until its lease expires instead of racing writes.
+      scheduleDirtyRecovery(slot, marker.expiresAt - Date.now());
+      return;
+    }
+    claimAndQueueDirty(slot, JSON.stringify(localObj));
+  }
+
   async function loadSave(slot = 'default') {
     if (typeof slot !== 'string' || !VALID_SLOT.test(slot)) return null;
     const key = 'save:' + slot;
     const local = () => parsed(readLocal(key));
     const pending = saves.get(slot);
-    if (pending?.dirty || readLocal('dirty:' + key) === '1') return local();
+    if (pending?.dirty) return local();
+    if (readDirtyMarker(slot)) {
+      const localObj = local();
+      if (localObj) {
+        handleDirtyOnLoad(slot, localObj);
+        return localObj;
+      }
+      // Orphaned dirty marker with missing/corrupted local payload: clear it so cloud recovery can run.
+      removeLocal('dirty:' + key);
+    }
     const { value: loaded } = await hostWait(safeCall(sdk?.saves, 'load', [slot]), null);
     const remote = parsed(loaded);
     // A save queued during the network read is newer than its response.
-    if (saves.get(slot)?.dirty || readLocal('dirty:' + key) === '1') return local();
+    if (saves.get(slot)?.dirty || readDirtyMarker(slot)) {
+      const localObj = local();
+      if (localObj) {
+        if (!saves.get(slot)?.dirty) handleDirtyOnLoad(slot, localObj);
+        return localObj;
+      }
+    }
     if (remote) {
       writeLocal(key, JSON.stringify(remote));
       return remote;
@@ -296,29 +439,70 @@ export function createDpadBridge({
         saveTimer = null;
         void flushSaves();
       }, wait);
+      if (typeof saveTimer?.unref === 'function') saveTimer.unref();
       return;
     }
     const [slot, entry] = next;
     entry.queued = false;
+    // Before sending, verify another tab has not already synced or superseded this local snapshot.
+    if (entry.dirtyToken) {
+      const marker = readDirtyMarker(slot);
+      if (!marker || marker.token !== entry.dirtyToken) {
+        const receipts = entry.receipts;
+        entry.receipts = [];
+        entry.dirty = false;
+        entry.failures = 0;
+        entry.dirtyToken = null;
+        for (const resolve of receipts) resolve({ saved: true, durable: true });
+        void flushSaves();
+        return;
+      }
+      writeDirtyMarker(slot, entry.dirtyToken);
+    }
     saveInFlight = true;
     lastSend = Date.now();
     const sent = entry.raw;
+    const sentToken = entry.dirtyToken;
     const receipts = entry.receipts;
     entry.receipts = [];
     const result = await safeCall(sdk.saves, 'save', [sent, slot], false);
     saveInFlight = false;
     const durable = result === true || result?.success === true || result?.ok === true;
     for (const resolve of receipts) resolve({ saved: true, durable });
-    if (entry.raw === sent && durable) {
+    if (entry.raw === sent && entry.dirtyToken === sentToken && durable) {
       for (const resolve of entry.receipts) resolve({ saved: true, durable });
       entry.receipts = [];
       entry.dirty = false;
       entry.queued = false;
       entry.failures = 0;
-      removeLocal('dirty:save:' + slot);
-    } else if (entry.raw === sent && !entry.queued && ++entry.failures < SAVE_MAX_ATTEMPTS) {
-      entry.queued = true;
-      entry.retryAt = Date.now() + saveRetryMs * 2 ** (entry.failures - 1);
+      entry.dirtyToken = null;
+      if (sentToken) {
+        const marker = readDirtyMarker(slot);
+        if (marker && (marker.token === sentToken || marker.legacy)) {
+          removeLocal('dirty:save:' + slot);
+        } else if (!marker) {
+          // Another tab saved and synced a newer snapshot while our older write was in flight;
+          // re-queue the newest local snapshot so the cloud cannot stay overwritten with stale data.
+          const latestDisk = readLocal('save:' + slot);
+          if (latestDisk && latestDisk !== sent && parsed(latestDisk)) {
+            claimAndQueueDirty(slot, latestDisk);
+          }
+        }
+      }
+    } else if (entry.raw === sent && entry.dirtyToken === sentToken && !entry.queued) {
+      const marker = sentToken ? readDirtyMarker(slot) : null;
+      if (sentToken && (!marker || marker.token !== sentToken)) {
+        entry.dirty = false;
+        entry.failures = 0;
+        entry.dirtyToken = null;
+      } else if (++entry.failures < SAVE_MAX_ATTEMPTS) {
+        const retryDelay = saveRetryMs * 2 ** (entry.failures - 1);
+        entry.queued = true;
+        entry.retryAt = Date.now() + retryDelay;
+        if (sentToken && marker && marker.token === sentToken) {
+          writeDirtyMarker(slot, sentToken, Math.max(dirtyLeaseMs, retryDelay + dirtyLeaseMs));
+        }
+      }
     }
     if (entry.queued) {
       saves.delete(slot);
@@ -332,11 +516,13 @@ export function createDpadBridge({
       if (!obj || typeof obj !== 'object' || typeof slot !== 'string' || !VALID_SLOT.test(slot)) return { saved: false, durable: false };
       const raw = JSON.stringify(obj);
       if (typeof raw !== 'string') return { saved: false, durable: false };
+      clearRecoveryTimer(slot);
       const local = writeLocal('save:' + slot, raw);
-      writeLocal('dirty:save:' + slot, '1');
+      const token = local ? `${bridgeId}:${++dirtySeq}` : null;
+      const marked = token ? writeDirtyMarker(slot, token) : false;
       let entry = saves.get(slot);
       if (!entry) {
-        entry = { raw, dirty: true, queued: true, receipts: [], failures: 0, retryAt: 0 };
+        entry = { raw, dirty: true, queued: true, receipts: [], failures: 0, retryAt: 0, dirtyToken: null };
         saves.set(slot, entry);
       }
       if (entry.raw !== raw) {
@@ -349,6 +535,7 @@ export function createDpadBridge({
       entry.queued = true;
       entry.failures = 0;
       entry.retryAt = 0;
+      entry.dirtyToken = marked ? token : null;
       // A pending retry backoff must not hold back a fresh snapshot.
       if (saveTimer) {
         clearTimeout(saveTimer);
@@ -373,17 +560,25 @@ export function createDpadBridge({
     const arcade = int(result.classicScore, BOARDS['classic-score']);
     const targetsTime = int(result.targetsTimeMs, BOARDS['targets-time']);
     const multiman = int(result.multimanKos, BOARDS['multiman-kos']);
-    const saved = parsed(readLocal('records')) ?? {};
-    saved.stats ??= {};
-    saved.boards ??= {};
-    saved.achievements ??= {};
-    for (const key of Object.keys(additions)) saved.stats[key] = int((saved.stats[key] || 0) + additions[key], 999999);
-    saved.stats.homerun_best = Math.max(saved.stats.homerun_best || 0, distance);
+    const rawSaved = parsed(readLocal('records')) ?? {};
+    const prevStats = plainObj(rawSaved.stats);
+    const prevBoards = plainObj(rawSaved.boards);
+    const prevAch = plainObj(rawSaved.achievements);
+    const saved = { stats: {}, boards: {}, achievements: {} };
+    for (const [k, v] of Object.entries(prevAch)) if (v === true) saved.achievements[k] = true;
+    for (const key of Object.keys(additions)) {
+      saved.stats[key] = int(int(prevStats[key], 999999) + additions[key], 999999);
+    }
+    saved.stats.homerun_best = Math.max(int(prevStats.homerun_best, BOARDS['homerun-distance']), distance);
     saved.boards['homerun-distance'] = saved.stats.homerun_best;
-    saved.boards['classic-score'] = Math.max(saved.boards['classic-score'] || 0, arcade);
+    saved.boards['classic-score'] = Math.max(int(prevBoards['classic-score'], BOARDS['classic-score']), arcade);
     saved.boards['ko-total'] = saved.stats.kos_scored;
-    if (targetsTime > 0) saved.boards['targets-time'] = Math.min(saved.boards['targets-time'] || Infinity, targetsTime);
-    if (multiman > 0) saved.boards['multiman-kos'] = Math.max(saved.boards['multiman-kos'] || 0, multiman);
+    const prevTargets = int(prevBoards['targets-time'], BOARDS['targets-time']);
+    if (targetsTime > 0) saved.boards['targets-time'] = prevTargets > 0 ? Math.min(prevTargets, targetsTime) : targetsTime;
+    else if (prevTargets > 0) saved.boards['targets-time'] = prevTargets;
+    const prevMultiman = int(prevBoards['multiman-kos'], BOARDS['multiman-kos']);
+    if (multiman > 0) saved.boards['multiman-kos'] = Math.max(prevMultiman, multiman);
+    else if (prevMultiman > 0) saved.boards['multiman-kos'] = prevMultiman;
     const unlocks = {
       sweetspot_king: !!result.sweetspotKo, mitt_slayer: !!result.classicCleared, homerun_hero: distance >= 1000,
     };
@@ -449,7 +644,7 @@ export function createDpadBridge({
         return { ...entry, username: name, globalRank: rank, name, rank };
       });
     }
-    const score = parsed(readLocal('records'))?.boards?.[id] ?? 0;
+    const score = int(plainObj(parsed(readLocal('records'))?.boards)[id], BOARDS[id]);
     return score > 0 ? [{
       userId: player?.id ?? 'local', username: player?.name || 'You (local)', score, globalRank: 1, timestamp: 0,
       name: player?.name || 'You (local)', rank: 1,

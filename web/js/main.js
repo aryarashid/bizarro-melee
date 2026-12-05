@@ -56,6 +56,7 @@ const sound = new SoundEngine();
 const input = new InputManager();
 const kbCue = new KeyboardCueTracker();
 const dpad = createDpadBridge();
+let resetTouchUi = () => {};
 
 const app = {
   screen: 'title',
@@ -185,6 +186,20 @@ function setLayoutAttr() {
   renderer3d.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
 }
 
+function isMatchOverlayScreen(name = app.screen) {
+  if (name !== 'pause' && name !== 'controller' && name !== 'settings') return false;
+  if (!app.match || app.match.status === 'ended') return false;
+  return app.match.status === 'paused' || Boolean(app.onlineMatchActive && app.onlineMenuOpen);
+}
+
+function resetClassicRun() {
+  app.classicStep = 0;
+  app.classicScore = 0;
+  app.classicRoundBaseScore = 0;
+  app.classicRunCleared = false;
+  app.classicGauntlet = buildClassicGauntlet(app.ports[0].fighterId);
+}
+
 function showScreen(name) {
   app.prevScreen = app.screen;
   app.screen = name;
@@ -200,11 +215,17 @@ function showScreen(name) {
     }
   }
 
+  const matchOverlay = isMatchOverlayScreen(name);
+  const onlineOverlay = Boolean(matchOverlay && app.onlineMatchActive && app.onlineMenuOpen);
+  if (name !== 'match') resetTouchUi();
+
   clearPadFocus();
   input.setMenuMode?.(name !== 'match');
   input.syncMenuButtons?.();
-  sound.setPaused?.(name === 'pause');
-  if (name !== 'match' && name !== 'pause') {
+  sound.setPaused?.(matchOverlay ? !onlineOverlay : name === 'pause');
+  if ((name === 'match' || name === 'pause') && app.match) {
+    document.body.dataset.mode = app.match.mode;
+  } else if (!matchOverlay) {
     delete document.body.dataset.mode;
     if (app.lastMusicIntensity !== 0) {
       app.lastMusicIntensity = 0;
@@ -215,7 +236,7 @@ function showScreen(name) {
   updateTouchVisibility();
 
   if (name === 'title' || name === 'css' || name === 'stage' || name === 'events' || name === 'online' || name === 'records' || name === 'controller') {
-    sound.setMusic('menu');
+    if (!matchOverlay) sound.setMusic('menu');
     if (name === 'title' && !app.attractMatch) startAttractMatch();
     if (name === 'controller') syncControllerScreen();
     if (name === 'events') buildEventsGrid();
@@ -956,6 +977,9 @@ function launchConfiguredMatch(onlineCfg = null) {
     classicRound: app.classicStep + 1,
     ...extraConfig,
   });
+  if (app.selectedMode === MODE.ONLINE) {
+    app.match.localPort = app.onlineSession ? app.onlineSession.getStats().localPort : 0;
+  }
   if (app.selectedMode === MODE.TRAINING) {
     app.match.timeScale = app.trainingSpeed;
     app.match.trainingCpuMode = app.trainingCpuMode;
@@ -1469,8 +1493,10 @@ function updateMatchHud(match) {
 }
 
 function openResults(match, abortReason = null) {
-  const localPort = (match.mode === MODE.ONLINE && app.onlineSession)
-    ? app.onlineSession.getStats().localPort
+  if (!match || match._resultsOpened) return;
+  match._resultsOpened = true;
+  const localPort = match.mode === MODE.ONLINE
+    ? (Number.isInteger(match.localPort) ? match.localPort : (app.onlineSession?.getStats().localPort ?? 0))
     : 0;
   const me = match.fighters.find((f) => f.port === localPort) || match.fighters[0];
   const isAborted = Boolean(abortReason);
@@ -1630,7 +1656,7 @@ function openResults(match, abortReason = null) {
     app.records.kosScored += (me.kos || 0);
     app.records.wavedashes += (me.wavedashCount || 0);
     Promise.resolve(dpad.saveData(app.records, 'records')).then((res) => {
-      if (match.mode === EVENT_MODE() && won && app.screen === 'results') {
+      if (match.mode === EVENT_MODE() && won && app.screen === 'results' && app.match === match) {
         const durable = res && typeof res === 'object' ? Boolean(res.durable) : Boolean(res);
         $('results-sub').textContent = durable
           ? 'Bizarro Event complete! Progress saved.'
@@ -1639,7 +1665,7 @@ function openResults(match, abortReason = null) {
     }).catch(() => {});
   }
   if ($('btn-results-rematch')) {
-    const isOnline = match.mode === MODE.ONLINE && app.onlineSession;
+    const isOnline = match.mode === MODE.ONLINE;
     const onlineSt = dpad.getOnlineState();
     $('btn-results-rematch').hidden = Boolean(isAborted || (isOnline && (!onlineSt.connected || !onlineSt.isHost)));
     $('btn-results-rematch').textContent = isOnline ? 'Online Rematch' : 'Rematch';
@@ -2377,11 +2403,18 @@ const VALID_ONLINE_STAGES = STAGES.map((s) => s.id);
 
 function abortOnlineMatch(reason = 'OPPONENT DISCONNECTED') {
   if (!app.match || app.match.mode !== MODE.ONLINE) return;
+  const alreadyEnded = app.match.status === 'ended';
   app.onlineMatchActive = false;
   app.onlineReconnecting = false;
   app.onlineReconnectFrames = 0;
   app.onlineMenuOpen = false;
   app.onlineSession?.stop();
+  if (alreadyEnded) {
+    // Do not wipe a completed match's winner if the peer disconnects during the post-KO finish banner.
+    refreshOnlineUi();
+    if (!app.match._resultsOpened && app.screen !== 'match') showScreen('match');
+    return;
+  }
   app.match.status = 'ended';
   app.match.winnerPort = null;
   app.match.winningTeam = null;
@@ -2528,13 +2561,17 @@ function wireTouchControls() {
   const maxDist = 42;
 
   let touchStickX = 0, touchStickY = 0;
+  const tryCapture = (el, pointerId) => {
+    try { el.setPointerCapture?.(pointerId); } catch {}
+  };
+  const buttonResetters = [];
 
-  function resetStick() {
+  function resetStick(syncInput = true) {
     stickId = null;
     touchStickX = 0;
     touchStickY = 0;
     knob.style.transform = 'translate(0px, 0px)';
-    input.setTouchState({ moveX: 0, moveY: 0 });
+    if (syncInput) input.setTouchState({ moveX: 0, moveY: 0 });
   }
   function updateStick(cx, cy) {
     let dx = cx - originX, dy = cy - originY;
@@ -2548,7 +2585,7 @@ function wireTouchControls() {
 
   zone.addEventListener('pointerdown', (e) => {
     sound.unlock();
-    zone.setPointerCapture(e.pointerId);
+    tryCapture(zone, e.pointerId);
     stickId = e.pointerId;
     const rect = zone.getBoundingClientRect();
     originX = rect.left + rect.width / 2;
@@ -2558,13 +2595,16 @@ function wireTouchControls() {
   zone.addEventListener('pointermove', (e) => { if (e.pointerId === stickId) updateStick(e.clientX, e.clientY); });
   zone.addEventListener('pointerup', (e) => { if (e.pointerId === stickId) resetStick(); });
   zone.addEventListener('pointercancel', (e) => { if (e.pointerId === stickId) resetStick(); });
+  zone.addEventListener('lostpointercapture', (e) => { if (e.pointerId === stickId) resetStick(); });
 
   for (const btn of document.querySelectorAll('.touch-btn')) {
     const key = btn.dataset.touch;
+    let btnPointerId = null;
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       sound.unlock();
-      btn.setPointerCapture(e.pointerId);
+      btnPointerId = e.pointerId;
+      tryCapture(btn, e.pointerId);
       btn.classList.add('pressed');
       if (key === 'smash') {
         const mag = Math.hypot(touchStickX, touchStickY);
@@ -2578,8 +2618,11 @@ function wireTouchControls() {
         input.setTouchState({ [key]: true });
       }
     });
-    const release = () => {
+    const release = (e = null, syncInput = true) => {
+      if (e && e.pointerId !== btnPointerId) return;
+      btnPointerId = null;
       btn.classList.remove('pressed');
+      if (!syncInput) return;
       if (key === 'smash') {
         input.setTouchState({ cStickX: 0, cStickY: 0 });
       } else {
@@ -2588,7 +2631,15 @@ function wireTouchControls() {
     };
     btn.addEventListener('pointerup', release);
     btn.addEventListener('pointercancel', release);
+    btn.addEventListener('lostpointercapture', release);
+    buttonResetters.push(() => release(null, false));
   }
+
+  resetTouchUi = () => {
+    resetStick(false);
+    for (const resetBtn of buttonResetters) resetBtn();
+    input.clearTouch?.();
+  };
 }
 
 // ============================================================================
@@ -2677,11 +2728,7 @@ function wireUi() {
   $('btn-events')?.addEventListener('click', () => { sound.unlock(); sound.playUi('select'); buildEventsGrid(); showScreen('events'); });
   $('btn-events-back')?.addEventListener('click', () => { sound.playUi('back'); showScreen('title'); });
   $('btn-classic').addEventListener('click', () => {
-    app.classicStep = 0;
-    app.classicScore = 0;
-    app.classicRoundBaseScore = 0;
-    app.classicRunCleared = false;
-    app.classicGauntlet = buildClassicGauntlet(app.ports[0].fighterId);
+    resetClassicRun();
     openCssFor(MODE.CLASSIC, 'CLASSIC ARCADE', false, 'Start Classic →');
   });
   $('btn-targets').addEventListener('click', () => openCssFor(MODE.TARGETS, 'BREAK THE TARGETS', false, 'Start Targets →'));
@@ -2703,7 +2750,7 @@ function wireUi() {
   $('btn-controller-back').addEventListener('click', () => {
     app.rebindAction = null;
     sound.playUi('back');
-    showScreen(app.onlineMenuOpen || app.prevScreen === 'pause' ? 'pause' : 'title');
+    showScreen(app.onlineMenuOpen || app.match?.status === 'paused' || app.prevScreen === 'pause' ? 'pause' : 'title');
   });
   $('btn-controller-reset').addEventListener('click', () => {
     app.rebindAction = null;
@@ -2938,7 +2985,10 @@ function wireUi() {
 
   $('btn-css-start').addEventListener('click', () => {
     sound.playUi('start');
-    if (app.selectedMode === MODE.CLASSIC || app.selectedMode === MODE.HOMERUN || app.selectedMode === MODE.TARGETS || app.selectedMode === MODE.MULTIMAN) {
+    if (app.selectedMode === MODE.CLASSIC) {
+      resetClassicRun();
+      launchConfiguredMatch();
+    } else if (app.selectedMode === MODE.HOMERUN || app.selectedMode === MODE.TARGETS || app.selectedMode === MODE.MULTIMAN) {
       launchConfiguredMatch();
     } else {
       showScreen('stage');
@@ -3002,7 +3052,10 @@ function wireUi() {
   for (const b of document.querySelectorAll('[data-board]')) {
     b.addEventListener('click', () => openRecordsBoard(b.dataset.board));
   }
-  $('btn-settings-back').addEventListener('click', () => { sound.playUi('back'); showScreen(app.prevScreen === 'pause' ? 'pause' : 'title'); });
+  $('btn-settings-back').addEventListener('click', () => {
+    sound.playUi('back');
+    showScreen(app.onlineMenuOpen || app.match?.status === 'paused' || app.prevScreen === 'pause' ? 'pause' : 'title');
+  });
   $('inp-sfx-vol').addEventListener('input', (e) => { sound.setSfxVolume(Number(e.target.value)); persistSettings(); });
   $('inp-music-vol').addEventListener('input', (e) => { sound.setMusicVolume(Number(e.target.value)); persistSettings(); });
   $('inp-mute').addEventListener('change', (e) => { sound.setMuted(e.target.checked); syncMuteUi(e.target.checked); persistSettings(); });
@@ -3122,13 +3175,20 @@ function wireUi() {
   $('btn-results-title').addEventListener('click', () => { app.match = null; showScreen('title'); });
 
   window.addEventListener('keydown', (e) => {
-    if (e.code === 'Escape' && (app.screen === 'match' || app.screen === 'pause')) {
+    if (e.code === 'Escape' && !e.repeat && (app.screen === 'match' || app.screen === 'pause')) {
       e.preventDefault();
       togglePause(app.screen === 'match');
     }
   });
+  window.addEventListener('blur', () => {
+    resetTouchUi();
+  });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && app.screen === 'match' && !app.onlineMatchActive) togglePause(true);
+    sound.setBackgrounded?.(document.hidden);
+    if (document.hidden) {
+      resetTouchUi();
+      if (app.screen === 'match' && !app.onlineMatchActive) togglePause(true);
+    }
   });
   window.addEventListener('resize', () => {
     const prevLayout = document.body.dataset.layout;
@@ -3326,7 +3386,7 @@ function tickSimulation() {
     if (app.match.status === 'ended' && app.match.endTimer <= 0) {
       openResults(app.match);
     }
-  } else if (app.attractMatch && app.screen !== 'match' && app.screen !== 'pause' && app.screen !== 'results') {
+  } else if (app.attractMatch && app.screen !== 'match' && app.screen !== 'pause' && app.screen !== 'results' && !isMatchOverlayScreen()) {
     const inputs = app.attractMatch.fighters.map((f) => computeCpuInput(app.attractMatch, f));
     stepMatch(app.attractMatch, inputs);
     renderer3d.ingestEvents(app.attractMatch.events, app.attractMatch);
@@ -3350,7 +3410,7 @@ function frameLoop(now) {
   }
 
   const activeMatch = app.stagePreviewMatch
-    || ((app.screen === 'match' || app.screen === 'pause' || app.screen === 'results')
+    || ((app.screen === 'match' || app.screen === 'pause' || app.screen === 'results' || isMatchOverlayScreen())
       ? app.match
       : app.attractMatch);
   const reduced = isReducedMotion();
@@ -3548,15 +3608,21 @@ async function boot() {
     }
   }
   const savedSet = await dpad.loadSave('settings');
-  if (savedSet && typeof savedSet === 'object') {
+  if (savedSet && typeof savedSet === 'object' && !Array.isArray(savedSet)) {
     if (typeof savedSet.muted === 'boolean') {
       sound.setMuted(savedSet.muted);
       $('inp-mute').checked = savedSet.muted;
       $('btn-mute-title').textContent = `Sound: ${savedSet.muted ? 'Off' : 'On'}`;
       if ($('btn-pause-mute')) $('btn-pause-mute').textContent = `Sound: ${savedSet.muted ? 'Off' : 'On'}`;
     }
-    if (typeof savedSet.sfx === 'number') { sound.setSfxVolume(savedSet.sfx); $('inp-sfx-vol').value = String(savedSet.sfx); }
-    if (typeof savedSet.music === 'number') { sound.setMusicVolume(savedSet.music); $('inp-music-vol').value = String(savedSet.music); }
+    if (Number.isFinite(savedSet.sfx) && savedSet.sfx >= 0 && savedSet.sfx <= 1) {
+      sound.setSfxVolume(savedSet.sfx);
+      $('inp-sfx-vol').value = String(savedSet.sfx);
+    }
+    if (Number.isFinite(savedSet.music) && savedSet.music >= 0 && savedSet.music <= 1) {
+      sound.setMusicVolume(savedSet.music);
+      $('inp-music-vol').value = String(savedSet.music);
+    }
     if (typeof savedSet.use3D === 'boolean') { app.use3D = savedSet.use3D; syncGraphicsMode(); }
     if (typeof savedSet.hitboxes === 'boolean') {
       app.hitboxesVisible = savedSet.hitboxes;
