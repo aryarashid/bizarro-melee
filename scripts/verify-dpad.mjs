@@ -2260,6 +2260,51 @@ async function runBrowserProof() {
     await mob.ctx.close();
     console.log(`PASS: Mobile 390x844 portrait Title + 4P HUD/touch + Event 8 Boss HUD (${mobBossRect.width}px) verified`);
 
+    // B1. Portrait phones: the 3D camera frames fighters above the fighter cards, not behind them.
+    // On 360x640 and 375x667 the cards used to cover 3 of 4 fighters standing on the main stage.
+    for (const [pw, ph, dpr] of [[360, 640, 1], [375, 667, 3], [390, 844, 1]]) {
+      const por = await openFrame({ viewport: { width: pw, height: ph }, hasTouch: true, isMobile: true, deviceScaleFactor: dpr });
+      await por.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.setTeamBattle(false, 4);
+        window.__BIZARRO_MELEE__.startMode('vs-stock', 'arguefield');
+      });
+      await por.frame.waitForFunction(() => {
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        return m?.status === 'playing' && m.fighters.every((f) => f.grounded);
+      }, null, { timeout: 10000 });
+      // Freeze the sim (rendering continues) with all four fighters standing at their spawns,
+      // then let the camera settle so the check does not depend on CPU movement.
+      await por.frame.evaluate(() => { window.__BIZARRO_MELEE__.getMatch().status = 'paused'; });
+      await por.page.waitForTimeout(1800);
+      const framing = await por.frame.evaluate(() => {
+        const hudTop = document.querySelector('#screen-hud .hud-top').getBoundingClientRect().bottom;
+        const cards = [...document.querySelectorAll('#hud-fighters .hud-card')].map((el) => el.getBoundingClientRect());
+        const boxes = window.__BIZARRO_MELEE__.getFighterScreenBoxes();
+        const hits = [];
+        for (const b of boxes) {
+          for (const c of cards) {
+            const ox = Math.min(b.right, c.right) - Math.max(b.left, c.left);
+            const oy = Math.min(b.bottom, c.bottom) - Math.max(b.top, c.top);
+            if (ox > 2 && oy > 2) hits.push({ port: b.port, ox: Math.round(ox), oy: Math.round(oy) });
+          }
+          if (b.top < hudTop - 2) hits.push({ port: b.port, aboveHudTop: Math.round(hudTop - b.top) });
+        }
+        return {
+          hits,
+          cardTop: Math.round(Math.min(...cards.map((c) => c.top))),
+          minHeight: Math.round(Math.min(...boxes.map((b) => b.bottom - b.top))),
+          gfx: window.__BIZARRO_MELEE__.getState().gfx,
+        };
+      });
+      await por.page.screenshot({ path: path.join(OUT_DIR, `05b-portrait-framing-${pw}x${ph}.png`) });
+      await por.ctx.close();
+      assert.equal(framing.gfx, '3d', `Portrait framing check expected the 3D renderer at ${pw}x${ph}`);
+      assert.equal(framing.hits.length, 0,
+        `Portrait ${pw}x${ph}: fighters hidden behind HUD cards (top ${framing.cardTop}px): ${JSON.stringify(framing.hits)}`);
+      assert.ok(framing.minHeight >= 24, `Portrait ${pw}x${ph}: fighters shrank to ${framing.minHeight}px tall`);
+    }
+    console.log('PASS: Portrait 360x640, 375x667 (3x DPR) and 390x844 frame all 4 fighters above the HUD cards');
+
     // B2. Compact landscape phones 667x375 & 812x375: 4P HUD readability + Event 8 Boss HUD zero overflow & zero touch overlap
     for (const [lw, lh] of [[667, 375], [812, 375]]) {
       const land = await openFrame({ viewport: { width: lw, height: lh }, hasTouch: true, isMobile: true });

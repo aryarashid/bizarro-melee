@@ -5462,6 +5462,26 @@ export class GameRenderer3D {
     if (s.spot) s.spot.intensity = 175000 + 8500 * Math.sin(tick * 0.036);
   }
 
+  // Free strip between the top HUD row and the fighter cards, as fractions of canvas height.
+  // Null when the match HUD is hidden (title attract, stage preview). Re-measured on resize,
+  // a new match, or every 30 frames so cards appearing or reflowing are picked up.
+  _hudBand(match) {
+    const key = `${this.width}x${this.height}`, cached = this.hudBandCache;
+    if (cached && cached.match === match && cached.key === key && Math.abs(match.frame - cached.frame) < 30) return cached.band;
+    let band = null;
+    const hud = typeof document !== 'undefined' ? document.getElementById('screen-hud') : null;
+    if (hud && !hud.hidden) {
+      const top = hud.querySelector('.hud-top')?.getBoundingClientRect();
+      const cards = [...hud.querySelectorAll('#hud-fighters > *')].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 0);
+      if (top?.height && cards.length) {
+        const t = (top.bottom + 6) / this.height, b = (Math.min(...cards.map((r) => r.top)) - 6) / this.height;
+        if (b - t > 0.2) band = { top: clamp(t, 0, 1), bottom: clamp(b, 0, 1) };
+      }
+    }
+    this.hudBandCache = { match, key, frame: match.frame, band };
+    return band;
+  }
+
   _updateCamera(match, options, delta) {
     const active = match.fighters.filter((f) => f.state !== S.DEAD);
     const finishAge = this._finishAge(match), finishDuration = Math.min(14,this.finish?.duration || 14);
@@ -5511,10 +5531,14 @@ export class GameRenderer3D {
     const halfFov = Math.tan(this.camera.fov * Math.PI / 360);
     const zForY = Math.max(closeDeck ? 290 : 350, maxY - minY) * 0.54 / halfFov;
     const zForX = Math.max(closeDeck ? 160 : portrait ? 280 : 465, maxX - minX) * 0.54 / (halfFov * aspect);
+    // Portrait phones cover the lower canvas with the fighter cards and touch controls, so frame
+    // the action inside the free band above them instead of around the canvas midline.
+    const band = portrait ? this._hudBand(match) : null;
+    const zForBand = band ? (maxY - minY) * 0.5 / (halfFov * (band.bottom - band.top)) : 0;
     const zoom = mix(1, 0.64, reveal);
     const maxZ = portrait ? 5600 : 4100;
     const minZ = closeDeck ? 560 : match.stage.id === 'sandbag-yard' ? 640 : 595;
-    const tz = clamp(Math.max(zForX, zForY) * zoom, mix(minZ, 505, reveal), maxZ);
+    const tz = clamp(Math.max(zForX, zForY, zForBand) * zoom, mix(minZ, 505, reveal), maxZ);
     const step = finishActive && finishAge !== this.lastFinishAge ? Math.max(1, delta) : delta;
     this.lastFinishAge = finishAge;
     this.camX = mix(this.camX, tx, 1 - Math.exp(-step * (finishActive || fighters.length === 1 && match.homerun?.launched ? 0.28 : 0.165)));
@@ -5535,9 +5559,12 @@ export class GameRenderer3D {
     const shake = cinematic ? (match.screenShake || 0) * (1 - decay * .50) : 0;
     const dx = shake * Math.sin(match.frame * 2.71) * .64 + (kick ? kick.x * impulse : 0);
     const dy = shake * Math.cos(match.frame * 3.51) * .47 + (kick ? kick.y * impulse : 0);
-    this.camera.position.set(this.camX + dx, this.camY + 86 + dy, this.camZ * (1 - (kick?.zoom ?? 0) * decay));
+    // Aim below the action by the world height between the canvas midline and the band's centre.
+    // The FINISH cinematic eases back to the plain framing so its burst stays on the KO.
+    const bandShift = band ? (0.5 - (band.top + band.bottom) * 0.5) * 2 * halfFov * this.camZ * (1 - reveal) : 0;
+    this.camera.position.set(this.camX + dx, this.camY + 86 + dy - bandShift, this.camZ * (1 - (kick?.zoom ?? 0) * decay));
     this.camera.lookAt(this.camX + (kick ? kick.x * impulse * .82 : 0),
-      this.camY + (kick ? kick.y * impulse * .82 : 0), 0);
+      this.camY - bandShift + (kick ? kick.y * impulse * .82 : 0), 0);
     this.camera.updateMatrixWorld();
     // Compute depth from the arena plane, not the zoom scale. Wide-stage scenery
     // sits farther behind play than small-stage trim, but the fighters never enter the haze.

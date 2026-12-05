@@ -3394,6 +3394,13 @@ async function boot() {
       gfx: renderer3d.isActive() ? '3d' : '2d',
     }),
     getMatch: () => app.match,
+    // Screen-space box (CSS px) of each live fighter, feet to head, from the active camera.
+    getFighterScreenBoxes: () => (app.match?.fighters || []).filter((f) => f.state !== STATE.DEAD).map((f) => {
+      const h = f.def.stats.height * (f.scale || 1), w = f.def.stats.width * (f.scale || 1) * 0.5;
+      const pts = [[f.x - w, f.y], [f.x + w, f.y], [f.x - w, f.y + h], [f.x + w, f.y + h]].map(([x, y]) => renderer3d.projectToScreen(x, y));
+      const xs = pts.map((p) => p.sx), ys = pts.map((p) => p.sy);
+      return { port: f.port, left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+    }),
     getKeyboardCue: () => ({
       visible: kbCue.visible,
       done: kbCue.done,
