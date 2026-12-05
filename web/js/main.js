@@ -3310,9 +3310,10 @@ function wireUi() {
     showScreen('title');
   });
 
-  // Keyboard and pad presses (click.detail 0) do nothing on Results until the short lock ends. Pointer clicks always work.
+  // Keyboard, pad and touch presses do nothing on Results until the short lock ends: a finger mashing an
+  // on-screen button lands on whatever Results puts under it. Mouse clicks always work.
   const onResultsButton = (id, fn) => $(id).addEventListener('click', (e) => {
-    if (!e.detail && resultsInputLocked()) return;
+    if (e.pointerType !== 'mouse' && resultsInputLocked()) return;
     fn();
   });
   onResultsButton('btn-results-rematch', () => {
@@ -3686,6 +3687,7 @@ async function boot() {
       hitboxesVisible: app.hitboxesVisible,
       hitboxesShown: hitboxesShown(),
       gfx: renderer3d.isActive() ? '3d' : '2d',
+      resultsLockMs: resultsInputLocked() ? app.resultsInputLockUntil - performance.now() : 0,
     }),
     getMatch: () => app.match,
     // Screen-space box (CSS px) of each live fighter, feet to head, from the active camera.

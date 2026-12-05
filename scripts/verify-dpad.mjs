@@ -2413,9 +2413,11 @@ async function runWave5BrowserChecks(openFrame) {
       await s.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
       await s.page.waitForTimeout(300);
       await endMatch(s.frame);
-      // Mash (about 8 presses a second) until Results opens, and for half a second after.
-      let resultsSeenAt = 0;
-      for (let i = 0; i < 30 && !(resultsSeenAt && Date.now() - resultsSeenAt > 500); i++) {
+      // Mash (about 8 presses a second) until Results opens, and on until the lock has under 0.3s left.
+      for (let i = 0; i < 30; i++) {
+        const st = await s.frame.evaluate(() => window.__BIZARRO_MELEE__.getState());
+        const lockLeft = st.resultsLockMs ?? Infinity; // a build without the lock reports nothing: keep mashing
+        if (st.screen === 'results' ? lockLeft <= 300 : st.screen !== 'match') break;
         if (how === 'Space') {
           await s.page.keyboard.press('Space');
           await s.page.waitForTimeout(120);
@@ -2425,7 +2427,6 @@ async function runWave5BrowserChecks(openFrame) {
           await s.frame.evaluate(() => { window.__mockPad.pressed = []; });
           await s.page.waitForTimeout(60);
         }
-        if (!resultsSeenAt && (await resultsState(s.frame)).screen === 'results') resultsSeenAt = Date.now();
       }
       const st = await resultsState(s.frame);
       assert.deepEqual(st, { screen: 'results', sameMatch: true },
@@ -2447,6 +2448,36 @@ async function runWave5BrowserChecks(openFrame) {
       await s.ctx.close();
     }
     console.log('PASS: Mashing pad A / pad B / Space through GAME! stays on Results; the same input works after the lock');
+  });
+
+  // 1b. On a phone the touch buttons hide when the match ends, so a mashing finger taps Results itself.
+  //     A tap during the lock is ignored and works after it. A mouse click works at once.
+  await check(async () => {
+    const t = await openFrame({ hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } });
+    await t.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
+    await t.page.waitForTimeout(300);
+    await endMatch(t.frame);
+    await t.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'results', null, { timeout: 5000 });
+    await t.frame.locator('#btn-results-rematch').tap();
+    await t.page.waitForTimeout(100);
+    assert.deepEqual(await resultsState(t.frame), { screen: 'results', sameMatch: true }, 'A tap on Rematch the moment Results opens must be ignored');
+    await t.page.waitForTimeout(1000);
+    await t.frame.locator('#btn-results-rematch').tap();
+    await t.page.waitForTimeout(200);
+    assert.equal((await resultsState(t.frame)).screen, 'match', 'A tap on Rematch after the lock must start the rematch');
+    await t.ctx.close();
+
+    const m = await openFrame();
+    await m.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
+    await m.page.waitForTimeout(300);
+    await endMatch(m.frame);
+    await m.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'results', null, { timeout: 5000 });
+    assert.ok((await m.frame.evaluate(() => window.__BIZARRO_MELEE__.getState().resultsLockMs)) > 0, 'Results lock should be active');
+    await m.frame.locator('#btn-results-title').click();
+    await m.page.waitForTimeout(100);
+    assert.equal((await resultsState(m.frame)).screen, 'title', 'A mouse click on Results works during the lock');
+    await m.ctx.close();
+    console.log('PASS: Touch taps on Results wait for the lock; mouse clicks work at once');
   });
 
   // 2. A setting changed while dpad is still loading saves must not wipe the rest. Before the fix the
