@@ -1495,7 +1495,9 @@ body[data-mode="training"] .hud-tech-feed {
 .touch-smash { right: 130px; bottom: 0; width: 44px; height: 44px; font-size: 0.78rem; background: rgba(255, 223, 77, 0.52); border-color: #ffe885; color: #081226; }
 
 /* RESPONSIVE / MOBILE PORTRAIT */
-@media (max-width: 820px) {
+/* Phones (portrait, or landscape up to 500px tall): Character Select drops the 300px bio column;
+   "Specials & Bio" opens it as an overlay instead. */
+@media (max-width: 820px), (orientation: landscape) and (max-height: 500px) {
   .css-body { grid-template-columns: 1fr; position: relative; }
   .css-bio-toggle { display: inline-flex; }
   .css-bio-panel { display: none; }
@@ -1508,8 +1510,39 @@ body[data-mode="training"] .hud-tech-feed {
     box-shadow: 0 12px 36px rgba(0, 0, 0, 0.75);
   }
   .css-grid { grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); }
+}
+@media (max-width: 820px) {
   .hud-card { min-width: 142px; padding: 6px 10px; }
   .hud-card canvas { width: 38px; height: 38px; }
+}
+
+/* Landscape phones: the wrapped header (3 rows) and port cards left the fighter grid 0-38px tall.
+   Keep the header on one row (rules scroll sideways), shrink tiles and port cards, so at least
+   two rows of fighters show with 2-4 players. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .screen-css {
+    gap: 6px;
+    padding-top: max(6px, env(safe-area-inset-top));
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+  }
+  .css-header { flex-wrap: nowrap; gap: 8px; }
+  .css-header > .btn, .mode-badge, .rule-chip, #btn-random-all { flex-shrink: 0; }
+  .css-mode-group { flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; gap: 8px; }
+  .rules-bar { flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .rules-bar::-webkit-scrollbar { display: none; }
+  #btn-css-start { white-space: nowrap; padding: 8px 14px; }
+  .css-left { gap: 6px; }
+  .css-grid { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); }
+  .css-tile { padding: 4px 3px; }
+  .css-tile canvas { width: 46px; height: 46px; }
+  .css-ports { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
+  .port-card { padding: 4px 8px; gap: 6px; }
+  .port-card canvas { width: 36px; height: 36px; }
+  .port-fighter { font-size: 0.82rem; }
+  .port-controls { gap: 4px; margin-top: 3px; }
+  .port-controls button, .port-controls select { padding: 2px 6px; }
+  /* 3-4 players: the grid already marks each pick, so the cards drop their portrait to stay one row. */
+  .css-ports:has(> .port-card:nth-child(3)) .port-card canvas { display: none; }
 }
 
 /* Narrow desktop / embedded iframe (768-1024px): compact the keyboard cue so it stays one row,
