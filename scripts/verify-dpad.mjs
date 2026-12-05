@@ -1282,6 +1282,85 @@ async function runUnitTests() {
   console.log(`PASS: Home-Run Derby, Master Mitt (380 HP, Phase 2, ${seenTells.size} tells), AI Ladder & 28/28 Lowrule cave validated`);
 
   await runKeyboardCueUnitTests();
+  await runHostStallUnitTests();
+}
+
+// A dpad host call that never settles must not block boot (boot awaits init + 3 save loads before the frame loop).
+async function runHostStallUnitTests() {
+  const { createDpadBridge } = await import('../web/js/dpad-sdk.js');
+  const hadWindow = 'window' in globalThis;
+  const prevWindow = globalThis.window;
+  const store = new Map();
+  const localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); },
+  };
+  const never = () => new Promise(() => {});
+  const within = (promise, ms, label) => Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} still pending after ${ms}ms (host stall blocks boot)`)), ms)),
+  ]);
+  const TIMEOUT = 60;
+  try {
+    // 1. sdk.init never settles: init() must still resolve, and the late init must fill in the player.
+    let finishInit;
+    globalThis.window = { localStorage, dpad: {
+      version: 2,
+      init: () => new Promise((r) => { finishInit = r; }),
+      player: { get: async () => ({ id: 'u1', name: 'Late Host' }) },
+      requestStats: async () => true,
+      // The first load hangs too, so only the late init (not a load response) can clear the stall.
+      saves: { load: (() => { let n = 0; return () => (n++ === 0 ? never() : Promise.resolve({ matchesWon: 7 })); })(), save: async () => true },
+    } };
+    let bridge = createDpadBridge({ hostTimeoutMs: TIMEOUT });
+    const initRes = await within(bridge.init(), 1000, 'init() with hung sdk.init');
+    assert.equal(initRes.player, null, 'Timed-out init has no player yet');
+    const t1 = Date.now();
+    assert.equal(await within(bridge.loadSave('records'), 1000, 'loadSave after init stall'), null,
+      'While the host is stalled, loadSave returns the (empty) local copy');
+    assert.ok(Date.now() - t1 < TIMEOUT, 'A stalled init must not add a second full timeout to each save load');
+    finishInit({ version: 2, player: { id: 'u1', name: 'Late Host' } });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(bridge.getPlayer()?.name, 'Late Host', 'Real init keeps running after the boot wait times out');
+    assert.deepEqual(await within(bridge.loadSave('records'), 1000, 'loadSave after late init'), { matchesWon: 7 },
+      'Once the late init lands, loads read the host again');
+
+    // 2. saves.load never settles: loadSave falls back to local, the next loads skip the wait, a late response clears the stall.
+    store.clear();
+    store.set('bizarro-melee:v1:save:records', JSON.stringify({ matchesWon: 3 }));
+    let loadCalls = 0;
+    let releaseLoad = () => {};
+    globalThis.window = { localStorage, dpad: {
+      version: 2,
+      init: async () => ({ version: 2, player: { id: 'u2', name: 'P' } }),
+      player: { get: async () => ({ id: 'u2', name: 'P' }) },
+      requestStats: async () => true,
+      saves: {
+        load: (slot) => {
+          loadCalls++;
+          if (loadCalls === 1) return new Promise((r) => { releaseLoad = r; });
+          if (loadCalls === 2) return never();
+          return Promise.resolve(slot === 'records' ? { matchesWon: 9 } : null);
+        },
+        save: async () => true,
+      },
+    } };
+    bridge = createDpadBridge({ hostTimeoutMs: TIMEOUT });
+    await within(bridge.init(), 1000, 'init()');
+    assert.deepEqual(await within(bridge.loadSave('records'), 1000, 'loadSave with hung saves.load'), { matchesWon: 3 },
+      'Hung saves.load must fall back to the local copy');
+    const t0 = Date.now();
+    assert.equal(await within(bridge.loadSave('settings'), 1000, 'second loadSave while host stalled'), null);
+    assert.ok(Date.now() - t0 < TIMEOUT, 'Once the host stalls, later boot loads must not each wait out another timeout');
+    releaseLoad({ matchesWon: 3 });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(await within(bridge.loadSave('records'), 1000, 'loadSave after host recovered'), { matchesWon: 9 },
+      'A late host response clears the stall so later loads read the host again');
+  } finally {
+    if (hadWindow) globalThis.window = prevWindow; else delete globalThis.window;
+  }
+  console.log('PASS: Hung dpad host init/saves.load cannot block boot (shared timeout budget, local fallback, late recovery)');
 }
 
 async function runKeyboardCueUnitTests() {
@@ -2279,6 +2358,33 @@ async function runBrowserProof() {
     console.log('PASS: Strict legacy opaque-origin sandbox plays cleanly');
 
     await runKeyboardCueBrowserChecks(openFrame);
+
+    // D2. A dpad host call that never settles must not freeze boot (frame loop starts after init + save loads).
+    for (const hang of ['init', 'saves.load']) {
+      const stub = {
+        fn: (which) => {
+          const never = () => new Promise(() => {});
+          window.dpad = {
+            version: 2,
+            init: which === 'init' ? never : async () => ({ version: 2, player: { id: 'u-stall', name: 'Stall' } }),
+            player: { get: async () => ({ id: 'u-stall', name: 'Stall' }) },
+            requestStats: async () => true,
+            saves: { load: which === 'saves.load' ? never : async () => null, save: async () => true },
+          };
+        },
+        arg: hang,
+      };
+      const st = await openFrame({ __initScript: stub });
+      await st.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
+      let stallFrame = 0;
+      for (let i = 0; i < 40 && stallFrame <= 5; i++) {
+        await st.page.waitForTimeout(250);
+        stallFrame = await st.frame.evaluate(() => window.__BIZARRO_MELEE__.getMatch()?.frame || 0);
+      }
+      assert.ok(stallFrame > 5, `Hung dpad ${hang} froze the game: Quick Fight stuck at frame ${stallFrame} after 10s`);
+      await st.ctx.close();
+      console.log(`PASS: Hung dpad host ${hang} still boots and plays (frame ${stallFrame})`);
+    }
 
     // E. Live Two-Peer Browser Online Lockstep E2E (Lobby handshake -> Match sync -> Guest Results credit -> Disconnect abort)
     const p2pQueues = { host: { 0: [], 1: [] }, guest: { 0: [], 1: [] } };
