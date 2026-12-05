@@ -3504,7 +3504,18 @@ async function boot() {
   }
 
   const savedRec = await dpad.loadSave('records');
-  if (savedRec && typeof savedRec === 'object') Object.assign(app.records, savedRec);
+  if (savedRec && typeof savedRec === 'object' && !Array.isArray(savedRec)) {
+    // Copy only known fields with sane types. A bad value (a string total, or the null that
+    // JSON.stringify writes for NaN) would otherwise be shown and re-saved after every match.
+    for (const [key, fallback] of Object.entries(app.records)) {
+      const v = savedRec[key];
+      if (Array.isArray(fallback)) {
+        if (Array.isArray(v)) app.records[key] = v.filter((id) => typeof id === 'string');
+      } else if (Number.isFinite(v) && v >= 0) {
+        app.records[key] = v;
+      }
+    }
+  }
   const savedSet = await dpad.loadSave('settings');
   if (savedSet && typeof savedSet === 'object') {
     if (typeof savedSet.muted === 'boolean') {
