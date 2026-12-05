@@ -1481,6 +1481,146 @@ async function runReliabilityWave2UnitTests() {
       assert.deepEqual(await bridge.loadSave('records'), { matchesWon: 8 },
         'Current session still reads the newer in-memory snapshot after quota error');
     }
+
+    // 8. Cross-tab dirty-save coordination (Codex PR #15 P2 regression):
+    //    Tab A saves {matchesWon: 1}, Tab B loads while Tab A's save is in flight, then Tab A saves {matchesWon: 2}.
+    //    Tab B must NOT race a competing stale cloud write that overwrites {matchesWon: 2} with {matchesWon: 1}.
+    {
+      const ls = mkStorage();
+      const pendingWrites = [];
+      const stored = new Map();
+      const makeSdk = (tag) => ({
+        version: 2,
+        init: async () => ({ version: 2, player: { id: 'u-mt', name: 'P' } }),
+        player: { get: async () => ({ id: 'u-mt', name: 'P' }) },
+        requestStats: async () => true,
+        saves: {
+          load: async (slot) => stored.get(slot) ?? null,
+          save: (raw, slot) => new Promise((resolve) => {
+            pendingWrites.push({
+              tag, slot, raw,
+              finish: (ok = true) => { if (ok) stored.set(slot, raw); resolve(ok); },
+            });
+          }),
+        },
+      });
+      const mtOpts = { hostTimeoutMs: 60, saveIntervalMs: 5, saveRetryMs: 5, dirtyLeaseMs: 80 };
+      globalThis.window = { localStorage: ls.api, dpad: makeSdk('A') };
+      const tabA = createDpadBridge(mtOpts);
+      await tabA.init();
+      globalThis.window = { localStorage: ls.api, dpad: makeSdk('B') };
+      const tabB = createDpadBridge(mtOpts);
+      await tabB.init();
+
+      // Tab A saves {matchesWon: 1} -> enters in-flight cloud write
+      await tabA.saveData({ matchesWon: 1 }, 'records');
+      await until(() => pendingWrites.some((w) => w.tag === 'A'), 300, 'Tab A save #1 should start');
+
+      // Tab B loads while Tab A is actively saving -> must read {matchesWon: 1} WITHOUT queuing a competing cloud write
+      assert.deepEqual(await tabB.loadSave('records'), { matchesWon: 1 });
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(pendingWrites.filter((w) => w.tag === 'B').length, 0,
+        'Live Tab B must not start a competing cloud write while Tab A owns the dirty lease');
+
+      // Tab A saves {matchesWon: 2}, write #1 finishes, then write #2 starts and finishes
+      await tabA.saveData({ matchesWon: 2 }, 'records');
+      pendingWrites.shift().finish(true);
+      await until(() => pendingWrites.some((w) => w.tag === 'A' && JSON.parse(w.raw).matchesWon === 2), 300,
+        'Tab A save #2 must start');
+      while (pendingWrites.length) pendingWrites.shift().finish(true);
+      await new Promise((r) => setTimeout(r, 30));
+
+      assert.deepEqual(JSON.parse(stored.get('records')), { matchesWon: 2 },
+        'Cloud must keep Tab A newer snapshot {matchesWon: 2}');
+      assert.equal(ls.map.has('bizarro-melee:v1:dirty:save:records'), false,
+        'Dirty marker must be cleared once Tab A newer snapshot lands');
+
+      // Fresh reload loads {matchesWon: 2}
+      globalThis.window = { localStorage: ls.api, dpad: makeSdk('C') };
+      const tabC = createDpadBridge(mtOpts);
+      await tabC.init();
+      assert.deepEqual(await tabC.loadSave('records'), { matchesWon: 2 },
+        'Reload after coordinated multi-tab save must load {matchesWon: 2}');
+
+      // Also verify crashed-owner recovery: once an abandoned tab lease expires, another tab recovers and flushes it.
+      const deadStored = new Map();
+      const deadLs = mkStorage();
+      deadLs.map.set('bizarro-melee:v1:save:records', JSON.stringify({ matchesWon: 11 }));
+      deadLs.map.set('bizarro-melee:v1:dirty:save:records', JSON.stringify({
+        owner: 'dead-tab', token: 'dead-tab:1', expiresAt: Date.now() + 40,
+      }));
+      globalThis.window = {
+        localStorage: deadLs.api,
+        dpad: {
+          version: 2,
+          init: async () => ({ version: 2, player: { id: 'u-dead', name: 'P' } }),
+          player: { get: async () => ({ id: 'u-dead', name: 'P' }) },
+          requestStats: async () => true,
+          saves: {
+            load: async (slot) => deadStored.get(slot) ?? null,
+            save: async (raw, slot) => { deadStored.set(slot, raw); return true; },
+          },
+        },
+      };
+      const survivor = createDpadBridge(mtOpts);
+      await survivor.init();
+      assert.deepEqual(await survivor.loadSave('records'), { matchesWon: 11 });
+      assert.equal(deadStored.has('records'), false, 'Must wait while foreign dirty lease is still active');
+      await until(() => deadStored.has('records'), 500, 'Must recover and flush abandoned dirty save once lease expires');
+      assert.deepEqual(JSON.parse(deadStored.get('records')), { matchesWon: 11 });
+      assert.equal(deadLs.map.has('bizarro-melee:v1:dirty:save:records'), false);
+
+      // And verify worst-case stale completion healing: if an older in-flight write lands after a newer tab synced,
+      // the late writer detects the clobber and re-syncs the latest local snapshot back to the cloud.
+      const healLs = mkStorage();
+      const healStored = new Map();
+      const healWrites = [];
+      const healSdk = (tag) => ({
+        version: 2,
+        init: async () => ({ version: 2, player: { id: 'u-heal', name: 'P' } }),
+        player: { get: async () => ({ id: 'u-heal', name: 'P' }) },
+        requestStats: async () => true,
+        saves: {
+          load: async (slot) => healStored.get(slot) ?? null,
+          save: (raw, slot) => new Promise((resolve) => {
+            healWrites.push({
+              tag, slot, raw,
+              finish: (ok = true) => { if (ok) healStored.set(slot, raw); resolve(ok); },
+            });
+          }),
+        },
+      });
+      healLs.map.set('bizarro-melee:v1:save:records', JSON.stringify({ matchesWon: 1 }));
+      healLs.map.set('bizarro-melee:v1:dirty:save:records', JSON.stringify({
+        owner: 'old', token: 'old:1', expiresAt: 0,
+      }));
+      globalThis.window = { localStorage: healLs.api, dpad: healSdk('slowB') };
+      const slowB = createDpadBridge(mtOpts);
+      await slowB.init();
+      await slowB.loadSave('records');
+      await until(() => healWrites.some((w) => w.tag === 'slowB'), 300, 'slowB recovery write should start');
+      const slowWrite1 = healWrites.shift();
+
+      // While slowB's write of 1 is in flight, fastA saves 2 and completes FIRST!
+      globalThis.window = { localStorage: healLs.api, dpad: healSdk('fastA') };
+      const fastA = createDpadBridge(mtOpts);
+      await fastA.init();
+      await fastA.saveData({ matchesWon: 2 }, 'records');
+      await until(() => healWrites.some((w) => w.tag === 'fastA'), 300, 'fastA write of 2 should start');
+      healWrites.shift().finish(true);
+      await new Promise((r) => setTimeout(r, 20));
+      assert.deepEqual(JSON.parse(healStored.get('records')), { matchesWon: 2 });
+
+      // Now slowB's older write of 1 completes late (clobbering cloud 2 -> 1); slowB must detect and heal cloud back to 2!
+      slowWrite1.finish(true);
+      await until(() => healWrites.some((w) => w.tag === 'slowB' && JSON.parse(w.raw).matchesWon === 2), 500,
+        'Late completing stale write must detect clobber and re-sync newer local snapshot {matchesWon: 2}');
+      healWrites.shift().finish(true);
+      await new Promise((r) => setTimeout(r, 20));
+      assert.deepEqual(JSON.parse(healStored.get('records')), { matchesWon: 2 },
+        'Cloud must be healed back to {matchesWon: 2} after out-of-order completion');
+      assert.equal(healLs.map.has('bizarro-melee:v1:dirty:save:records'), false);
+    }
   } finally {
     if (hadWindow) globalThis.window = prevWindow; else delete globalThis.window;
   }
