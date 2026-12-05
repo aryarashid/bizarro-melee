@@ -1284,6 +1284,90 @@ async function runUnitTests() {
 
   await runKeyboardCueUnitTests();
   await runHostStallUnitTests();
+  await runSaveRetryUnitTests();
+}
+
+// A dpad saves.save that fails once (a network blip) must be retried. In a sandboxed iframe with no
+// localStorage the host copy is the only one, so a dropped save means lost progress on the next visit.
+async function runSaveRetryUnitTests() {
+  const { createDpadBridge } = await import('../web/js/dpad-sdk.js');
+  const hadWindow = 'window' in globalThis;
+  const prevWindow = globalThis.window;
+  const until = async (check, ms, label) => {
+    const end = Date.now() + ms;
+    while (!check()) {
+      if (Date.now() > end) throw new Error(`${label} (timed out after ${ms}ms)`);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+  const settle = (ms) => new Promise((r) => setTimeout(r, ms));
+  const fast = { hostTimeoutMs: 60, saveIntervalMs: 5, saveRetryMs: 5 };
+  const host = (save) => {
+    const stored = new Map();
+    const sdk = {
+      version: 2,
+      init: async () => ({ version: 2, player: { id: 'u', name: 'P' } }),
+      player: { get: async () => ({ id: 'u', name: 'P' }) },
+      requestStats: async () => true,
+      saves: {
+        load: async (slot) => stored.get(slot) ?? null,
+        save: async (raw, slot) => {
+          const ok = await save(slot);
+          if (ok) stored.set(slot, raw);
+          return ok;
+        },
+      },
+    };
+    return { sdk, stored };
+  };
+  try {
+    // 1. No localStorage; the first host save fails, the next succeeds. Progress must reach the host
+    //    and come back on a fresh visit.
+    let calls = 0;
+    const blip = host(async () => ++calls > 1);
+    globalThis.window = { dpad: blip.sdk };
+    let bridge = createDpadBridge(fast);
+    await bridge.init();
+    const receipt = await bridge.saveData({ matchesWon: 4 }, 'records');
+    assert.deepEqual(receipt, { saved: true, durable: false }, 'The first receipt still reports the failed attempt');
+    await until(() => blip.stored.has('records'), 1000, 'A failed host save must be retried until it lands');
+    bridge = createDpadBridge(fast);
+    await bridge.init();
+    assert.deepEqual(await bridge.loadSave('records'), { matchesWon: 4 },
+      'After a transient save failure, the next visit loads the saved progress');
+
+    // 2. The host keeps failing: retries stop at a cap instead of hitting it forever.
+    let failing = 0;
+    const down = host(async () => { failing++; return false; });
+    globalThis.window = { dpad: down.sdk };
+    bridge = createDpadBridge(fast);
+    await bridge.init();
+    await bridge.saveData({ muted: true }, 'settings');
+    await until(() => failing > 1, 1000, 'A failing host save must be retried at least once');
+    await settle(400);
+    const capped = failing;
+    await settle(200);
+    assert.equal(failing, capped, 'Retries against a host that keeps failing must stop');
+    assert.ok(capped <= 5, `At most 5 attempts per snapshot (got ${capped})`);
+    // A new snapshot starts a fresh set of attempts.
+    await bridge.saveData({ muted: false }, 'settings');
+    await until(() => failing > capped, 1000, 'A new snapshot is sent even after earlier retries gave up');
+
+    // 3. One slot keeps failing; another slot must still land.
+    const tries = { settings: 0, records: 0 };
+    const mixed = host(async (slot) => { tries[slot]++; return slot !== 'settings'; });
+    globalThis.window = { dpad: mixed.sdk };
+    bridge = createDpadBridge(fast);
+    await bridge.init();
+    await bridge.saveData({ muted: true }, 'settings');
+    await bridge.saveData({ matchesWon: 2 }, 'records');
+    await until(() => mixed.stored.has('records'), 1000, 'A failing slot must not starve another slot');
+    await until(() => tries.settings > 1, 1000, 'The failing slot is still retried');
+    await settle(400);
+  } finally {
+    if (hadWindow) globalThis.window = prevWindow; else delete globalThis.window;
+  }
+  console.log('PASS: Failed dpad host saves retry with backoff, stop at a cap, and do not starve other slots');
 }
 
 // A dpad host call that never settles must not block boot (boot awaits init + 3 save loads before the frame loop).
