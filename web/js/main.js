@@ -134,7 +134,92 @@ const app = {
   returnFocusByScreen: {},
   lastTickMs: 0,
   accumulator: 0,
+  // Set once boot has read each saved slot. Until then a save would write defaults over the saved copy.
+  settingsLoaded: false,
+  controllerLoaded: false,
+  preloadControllerChanges: [],
+  resultsInputLockUntil: 0,
 };
+
+// Buttons mashed during the GAME! banner must not act on Results the moment it opens.
+const RESULTS_INPUT_LOCK_MS = 1000;
+function resultsInputLocked() {
+  return app.screen === 'results' && performance.now() < app.resultsInputLockUntil;
+}
+
+function settingsSnapshot() {
+  return {
+    muted: sound.isMuted(),
+    sfx: Number($('inp-sfx-vol')?.value ?? 0.8),
+    music: Number($('inp-music-vol')?.value ?? 0.55),
+    use3D: app.use3D,
+    hitboxes: app.hitboxesVisible,
+    shake: app.shakeEnabled,
+    flash: app.flashEnabled,
+    rumble: app.rumbleEnabled,
+    techFeed: app.techFeedEnabled,
+  };
+}
+
+function persistSettings() {
+  if (!app.settingsLoaded) return;
+  dpad.saveData(settingsSnapshot(), 'settings');
+}
+
+// Applies the valid fields of a settings object (a save, or the changes a player made during boot).
+function applySettings(s) {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return;
+  if (typeof s.muted === 'boolean') {
+    sound.setMuted(s.muted);
+    $('inp-mute').checked = s.muted;
+    $('btn-mute-title').textContent = `Sound: ${s.muted ? 'Off' : 'On'}`;
+    $('btn-mute-title').setAttribute('aria-pressed', String(!s.muted));
+    if ($('btn-pause-mute')) {
+      $('btn-pause-mute').textContent = `Sound: ${s.muted ? 'Off' : 'On'}`;
+      $('btn-pause-mute').setAttribute('aria-pressed', String(!s.muted));
+    }
+  }
+  if (Number.isFinite(s.sfx) && s.sfx >= 0 && s.sfx <= 1) {
+    sound.setSfxVolume(s.sfx);
+    $('inp-sfx-vol').value = String(s.sfx);
+  }
+  if (Number.isFinite(s.music) && s.music >= 0 && s.music <= 1) {
+    sound.setMusicVolume(s.music);
+    $('inp-music-vol').value = String(s.music);
+  }
+  if (typeof s.use3D === 'boolean') { app.use3D = s.use3D; syncGraphicsMode(); }
+  if (typeof s.hitboxes === 'boolean') {
+    app.hitboxesVisible = s.hitboxes;
+    if ($('inp-hitboxes')) $('inp-hitboxes').checked = s.hitboxes;
+  }
+  if (typeof s.shake === 'boolean') {
+    app.shakeEnabled = s.shake;
+    if ($('inp-shake')) $('inp-shake').checked = s.shake;
+  }
+  if (typeof s.flash === 'boolean') {
+    app.flashEnabled = s.flash;
+    if ($('inp-flash')) $('inp-flash').checked = s.flash;
+  }
+  if (typeof s.rumble === 'boolean') {
+    app.rumbleEnabled = s.rumble;
+    if ($('inp-rumble')) $('inp-rumble').checked = s.rumble;
+  }
+  if (typeof s.techFeed === 'boolean') {
+    app.techFeedEnabled = s.techFeed;
+    if ($('inp-tech-feed')) $('inp-tech-feed').checked = s.techFeed;
+  }
+}
+
+// Every Controller Config change goes through here. Before the saved config has loaded the change is
+// applied now and replayed on top of the saved config later, instead of saving defaults over it.
+function changeController(change) {
+  change();
+  if (!app.controllerLoaded) {
+    app.preloadControllerChanges.push(change);
+    return;
+  }
+  dpad.saveData(input.getConfig(), 'controller');
+}
 
 const SCREEN_EL_MAP = {
   title: 'screen-title',
@@ -1762,6 +1847,7 @@ function openResults(match, abortReason = null) {
     });
   }
 
+  app.resultsInputLockUntil = performance.now() + RESULTS_INPUT_LOCK_MS;
   showScreen('results');
 }
 
@@ -2174,8 +2260,7 @@ function handleGamepadMenus() {
     const act = app.rebindAction;
     if (PAD_REBINDABLE.has(act)) {
       const pressedBtn = nav.rawPressedByPort?.[app.testerPadPort]?.[0] ?? nav.rawPressedByPort?.[0]?.[0] ?? nav.rawPressed[0];
-      input.rebindPadButton(act, pressedBtn);
-      dpad.saveData(input.getConfig(), 'controller');
+      changeController(() => input.rebindPadButton(act, pressedBtn));
       sound.playUi('select');
     }
     app.rebindAction = null;
@@ -2842,10 +2927,6 @@ function wireUi() {
   $('btn-settings-open').addEventListener('click', () => { sound.playUi('select'); showScreen('settings'); });
 
   // Controller Config & Remapper bindings
-  const persistCtrl = () => {
-    if (!input.getConfig) return;
-    dpad.saveData(input.getConfig(), 'controller');
-  };
   $('btn-controller-back').addEventListener('click', () => {
     app.rebindAction = null;
     sound.playUi('back');
@@ -2853,22 +2934,20 @@ function wireUi() {
   });
   $('btn-controller-reset').addEventListener('click', () => {
     app.rebindAction = null;
-    input.resetConfig?.();
+    changeController(() => input.resetConfig());
     syncControllerScreen();
-    persistCtrl();
   });
   $('sel-pad-profile')?.addEventListener('change', (e) => {
-    input.setConfig?.({ padProfile: e.target.value });
-    persistCtrl();
+    const padProfile = e.target.value;
+    changeController(() => input.setConfig({ padProfile }));
   });
-  $('inp-tap-jump').addEventListener('change', (e) => { input.setConfig?.({ tapJump: e.target.checked }); persistCtrl(); });
-  $('inp-z-jump').addEventListener('change', (e) => { input.setConfig?.({ zJump: e.target.checked }); persistCtrl(); });
-  $('sel-cstick-mode').addEventListener('change', (e) => { input.setConfig?.({ cStickMode: e.target.value }); persistCtrl(); });
+  $('inp-tap-jump').addEventListener('change', (e) => { const tapJump = e.target.checked; changeController(() => input.setConfig({ tapJump })); });
+  $('inp-z-jump').addEventListener('change', (e) => { const zJump = e.target.checked; changeController(() => input.setConfig({ zJump })); });
+  $('sel-cstick-mode').addEventListener('change', (e) => { const cStickMode = e.target.value; changeController(() => input.setConfig({ cStickMode })); });
   $('inp-deadzone').addEventListener('input', (e) => {
     const v = Number(e.target.value);
     $('lbl-deadzone').textContent = v.toFixed(2);
-    input.setConfig?.({ deadzone: v });
-    persistCtrl();
+    changeController(() => input.setConfig({ deadzone: v }));
   });
   $('inp-tech-feed').addEventListener('change', (e) => { app.techFeedEnabled = e.target.checked; persistSettings(); });
   window.addEventListener('keydown', (e) => {
@@ -2877,8 +2956,8 @@ function wireUi() {
       e.stopPropagation();
       const finishedAct = app.rebindAction;
       if (e.code !== 'Escape') {
-        input.rebindKey(app.rebindAction, e.code);
-        persistCtrl();
+        const code = e.code;
+        changeController(() => input.rebindKey(finishedAct, code));
       }
       app.rebindAction = null;
       syncControllerScreen();
@@ -2886,20 +2965,6 @@ function wireUi() {
       if (btn) setPadFocus(btn);
     }
   }, true);
-
-  const persistSettings = () => {
-    dpad.saveData({
-      muted: sound.isMuted(),
-      sfx: Number($('inp-sfx-vol')?.value ?? 0.8),
-      music: Number($('inp-music-vol')?.value ?? 0.55),
-      use3D: app.use3D,
-      hitboxes: app.hitboxesVisible,
-      shake: app.shakeEnabled,
-      flash: app.flashEnabled,
-      rumble: app.rumbleEnabled,
-      techFeed: app.techFeedEnabled,
-    }, 'settings');
-  };
 
   const syncMuteUi = (muted) => {
     if ($('inp-mute')) $('inp-mute').checked = muted;
@@ -3245,7 +3310,13 @@ function wireUi() {
     showScreen('title');
   });
 
-  $('btn-results-rematch').addEventListener('click', () => {
+  // Keyboard, pad and touch presses do nothing on Results until the short lock ends: a finger mashing an
+  // on-screen button lands on whatever Results puts under it. Mouse clicks always work.
+  const onResultsButton = (id, fn) => $(id).addEventListener('click', (e) => {
+    if (e.pointerType !== 'mouse' && resultsInputLocked()) return;
+    fn();
+  });
+  onResultsButton('btn-results-rematch', () => {
     sound.playUi('start');
     if (app.selectedMode === MODE.ONLINE) {
       const st = dpad.getOnlineState();
@@ -3272,7 +3343,7 @@ function wireUi() {
     if (app.selectedMode === MODE.CLASSIC) app.classicScore = app.classicRoundBaseScore;
     launchConfiguredMatch();
   });
-  $('btn-results-next').addEventListener('click', () => {
+  onResultsButton('btn-results-next', () => {
     sound.playUi('start');
     if (app.selectedMode === EVENT_MODE()) {
       const idx = EVENTS.findIndex((e) => e.id === app.selectedEventId);
@@ -3285,8 +3356,8 @@ function wireUi() {
     app.classicStep++;
     launchConfiguredMatch();
   });
-  $('btn-results-css').addEventListener('click', exitMatchToSelect);
-  $('btn-results-title').addEventListener('click', () => { app.match = null; showScreen('title'); });
+  onResultsButton('btn-results-css', exitMatchToSelect);
+  onResultsButton('btn-results-title', () => { app.match = null; showScreen('title'); });
 
   window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape' && !e.repeat && (app.screen === 'match' || app.screen === 'pause')) {
@@ -3571,6 +3642,8 @@ function frameLoop(now) {
 async function boot() {
   setLayoutAttr();
   syncGraphicsMode();
+  // Defaults as shipped, before the player can touch anything; compared against after the save loads.
+  const bootSettings = settingsSnapshot();
   input.onPadChange = () => {
     app.lastObservedPadKey = (input.getPadPorts ? input.getPadPorts() : []).join(',');
     if (app.screen === 'css') {
@@ -3614,6 +3687,7 @@ async function boot() {
       hitboxesVisible: app.hitboxesVisible,
       hitboxesShown: hitboxesShown(),
       gfx: renderer3d.isActive() ? '3d' : '2d',
+      resultsLockMs: resultsInputLocked() ? app.resultsInputLockUntil - performance.now() : 0,
     }),
     getMatch: () => app.match,
     // Screen-space box (CSS px) of each live fighter, feet to head, from the active camera.
@@ -3746,52 +3820,23 @@ async function boot() {
     }
   }
   const savedSet = await dpad.loadSave('settings');
-  if (savedSet && typeof savedSet === 'object' && !Array.isArray(savedSet)) {
-    if (typeof savedSet.muted === 'boolean') {
-      sound.setMuted(savedSet.muted);
-      $('inp-mute').checked = savedSet.muted;
-      $('btn-mute-title').textContent = `Sound: ${savedSet.muted ? 'Off' : 'On'}`;
-      $('btn-mute-title').setAttribute('aria-pressed', String(!savedSet.muted));
-      if ($('btn-pause-mute')) {
-        $('btn-pause-mute').textContent = `Sound: ${savedSet.muted ? 'Off' : 'On'}`;
-        $('btn-pause-mute').setAttribute('aria-pressed', String(!savedSet.muted));
-      }
-    }
-    if (Number.isFinite(savedSet.sfx) && savedSet.sfx >= 0 && savedSet.sfx <= 1) {
-      sound.setSfxVolume(savedSet.sfx);
-      $('inp-sfx-vol').value = String(savedSet.sfx);
-    }
-    if (Number.isFinite(savedSet.music) && savedSet.music >= 0 && savedSet.music <= 1) {
-      sound.setMusicVolume(savedSet.music);
-      $('inp-music-vol').value = String(savedSet.music);
-    }
-    if (typeof savedSet.use3D === 'boolean') { app.use3D = savedSet.use3D; syncGraphicsMode(); }
-    if (typeof savedSet.hitboxes === 'boolean') {
-      app.hitboxesVisible = savedSet.hitboxes;
-      if ($('inp-hitboxes')) $('inp-hitboxes').checked = savedSet.hitboxes;
-    }
-    if (typeof savedSet.shake === 'boolean') {
-      app.shakeEnabled = savedSet.shake;
-      if ($('inp-shake')) $('inp-shake').checked = savedSet.shake;
-    }
-    if (typeof savedSet.flash === 'boolean') {
-      app.flashEnabled = savedSet.flash;
-      if ($('inp-flash')) $('inp-flash').checked = savedSet.flash;
-    }
-    if (typeof savedSet.rumble === 'boolean') {
-      app.rumbleEnabled = savedSet.rumble;
-      if ($('inp-rumble')) $('inp-rumble').checked = savedSet.rumble;
-    }
-    if (typeof savedSet.techFeed === 'boolean') {
-      app.techFeedEnabled = savedSet.techFeed;
-      if ($('inp-tech-feed')) $('inp-tech-feed').checked = savedSet.techFeed;
-    }
-  }
+  // The title screen is live while saves load. Keep what the player changed meanwhile on top of the save.
+  const current = settingsSnapshot();
+  const changedDuringLoad = Object.fromEntries(Object.entries(current).filter(([k, v]) => v !== bootSettings[k]));
+  applySettings(savedSet);
+  applySettings(changedDuringLoad);
+  app.settingsLoaded = true;
+  if (Object.keys(changedDuringLoad).length) persistSettings();
 
   const savedCtrl = await dpad.loadSave('controller');
-  if (savedCtrl && typeof savedCtrl === 'object') {
-    input.setConfig?.(savedCtrl);
+  if (savedCtrl && typeof savedCtrl === 'object' && !Array.isArray(savedCtrl)) {
+    input.setConfig(savedCtrl);
   }
+  const controllerChanges = app.preloadControllerChanges.splice(0);
+  for (const change of controllerChanges) change();
+  app.controllerLoaded = true;
+  if (controllerChanges.length) dpad.saveData(input.getConfig(), 'controller');
+  if (app.screen === 'controller') syncControllerScreen();
 
   requestAnimationFrame(frameLoop);
 }
