@@ -2596,6 +2596,57 @@ async function runBrowserProof() {
       console.log('PASS: Corrupted records save is cleaned on load; career stats stay numeric');
     }
 
+    // D1b. Opening Training Lab shows hitboxes there but must not flip the saved "Show hitboxes"
+    //      setting. Before the fix one visit drew debug boxes over every later VS match and the next
+    //      settings save (any volume change) wrote hitboxes: true, so it survived reloads.
+    {
+      const hb = await openFrame();
+      const state = () => hb.frame.evaluate(() => window.__BIZARRO_MELEE__.getState());
+      const savedSettings = () => hb.frame.evaluate(() => JSON.parse(localStorage.getItem('bizarro-melee:v1:save:settings') || 'null'));
+      assert.equal((await state()).hitboxesVisible, false, 'Hitboxes setting starts off');
+      await hb.frame.evaluate(() => {
+        document.getElementById('btn-training').click();
+        window.__BIZARRO_MELEE__.startMode('training', 'arguefield');
+      });
+      await hb.page.waitForTimeout(300);
+      await hb.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
+      await hb.page.waitForTimeout(300);
+      assert.equal((await state()).hitboxesVisible, false, 'Visiting Training Lab turned the saved hitbox setting on for VS matches');
+      await hb.frame.evaluate(() => {
+        const vol = document.getElementById('inp-sfx-vol');
+        vol.value = '0.5';
+        vol.dispatchEvent(new Event('input'));
+      });
+      assert.equal((await savedSettings())?.hitboxes, false, 'A later settings save must not persist hitboxes: true after a Training visit');
+      // Training still opens with hitboxes on; its HUD toggle is session-only and leaves the saved setting alone.
+      await hb.frame.evaluate(() => {
+        document.getElementById('btn-training').click();
+        window.__BIZARRO_MELEE__.startMode('training', 'arguefield');
+      });
+      await hb.page.waitForTimeout(300);
+      let st = await state();
+      assert.equal(st.hitboxesShown, true, 'Training Lab shows hitboxes by default');
+      assert.equal(await hb.frame.evaluate(() => document.getElementById('btn-hud-hitboxes').textContent), 'Hitboxes: On');
+      await hb.frame.evaluate(() => document.getElementById('btn-hud-hitboxes').click());
+      st = await state();
+      assert.equal(st.hitboxesShown, false, 'Training HUD toggle hides hitboxes');
+      assert.equal(st.hitboxesVisible, false);
+      assert.equal((await savedSettings())?.hitboxes, false);
+      // A player who turns the setting on in Settings still gets hitboxes in VS, and it is saved.
+      await hb.frame.evaluate(() => {
+        const box = document.getElementById('inp-hitboxes');
+        box.checked = true;
+        box.dispatchEvent(new Event('change'));
+        window.__BIZARRO_MELEE__.startQuickMatch();
+      });
+      await hb.page.waitForTimeout(300);
+      st = await state();
+      assert.equal(st.hitboxesShown, true, 'Settings hitbox toggle applies to VS matches');
+      assert.equal((await savedSettings())?.hitboxes, true);
+      await hb.ctx.close();
+      console.log('PASS: Training Lab hitboxes stay in Training; the saved hitbox setting is untouched');
+    }
+
     // D2. A dpad host call that never settles must not freeze boot (frame loop starts after init + save loads).
     for (const hang of ['init', 'saves.load']) {
       const stub = {
