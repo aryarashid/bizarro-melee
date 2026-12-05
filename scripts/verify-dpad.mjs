@@ -7,6 +7,7 @@
  *   3. Reproducible dpad ZIP build + cross-origin iframe CSP/sandbox Playwright proof
  *      (desktop 1280x720, narrow desktop/iframe 768x520 + 960x540 keyboard cue, mobile portrait 390x844,
  *       touch targets & HUD layout at 360x640/390x844/667x375/844x390/1024x768,
+ *       landscape-phone Character Select at 667x375/740x360/844x390 (2P and 4P),
  *       legacy opaque sandbox, denied localStorage,
  *       zero external requests, zero console errors, screenshots for visual review).
  */
@@ -2339,6 +2340,81 @@ async function runBrowserProof() {
       assert.deepEqual(dg.issues, [], `Desktop Training overlap ${JSON.stringify(dg.issues)}`);
       await d.ctx.close();
       console.log(`PASS: Touch targets >= 44px, no HUD/touch overlap, Training bar on-screen & pannable, Home-Run meter clear (${evidence.join('; ')}); desktop unchanged`);
+    }
+
+    // B5. Landscape-phone Character Select: the fighter grid shows at least two full rows with 2 and 4
+    //     players, and every button/select outside the scrolling grid stays on-screen. Before the fix the
+    //     wrapped header and port cards left the grid 0-38px tall. Desktop keeps the bio column.
+    {
+      const cssGeom = () => {
+        const grid = document.getElementById('css-grid');
+        const tile = grid.firstElementChild.getBoundingClientRect();
+        const rowGap = parseFloat(getComputedStyle(grid).rowGap) || 0;
+        const offscreen = [...document.querySelectorAll('#screen-css button, #screen-css select')]
+          .filter((el) => !grid.contains(el) && !el.closest('[hidden]') && el.getClientRects().length > 0)
+          .filter((el) => {
+            const r = el.getBoundingClientRect();
+            const rules = el.closest('.rules-bar');
+            if (rules) { // the rules bar scrolls sideways on phones; only its vertical position matters
+              return r.bottom > innerHeight + 0.5 || r.top < -0.5;
+            }
+            return r.bottom > innerHeight + 0.5 || r.top < -0.5 || r.right > innerWidth + 0.5 || r.left < -0.5;
+          })
+          .map((el) => el.id || el.textContent.trim().slice(0, 16));
+        const rules = document.getElementById('css-rules-bar');
+        return {
+          rows: +(grid.clientHeight / (tile.height + rowGap)).toFixed(2),
+          gridH: grid.clientHeight,
+          offscreen,
+          rulesScroll: rules.scrollWidth > rules.clientWidth + 1,
+          pageScroll: document.getElementById('screen-css').scrollHeight > innerHeight + 1,
+          bioShown: getComputedStyle(document.getElementById('css-bio-panel')).display !== 'none',
+        };
+      };
+      const evidence = [];
+      for (const [tw, th] of [[667, 375], [740, 360], [844, 390]]) {
+        const t = await openFrame({ viewport: { width: tw, height: th }, hasTouch: true, isMobile: true });
+        await t.frame.click('#btn-vs-mode');
+        await t.page.waitForTimeout(400);
+        for (const players of ['2', '4']) {
+          await t.frame.selectOption('#sel-player-count', players);
+          await t.page.waitForTimeout(300);
+          const g = await t.frame.evaluate(cssGeom);
+          const tag = `${tw}x${th} ${players}P`;
+          assert.ok(g.rows >= 1.8, `${tag} Character Select: fighter grid shows only ${g.rows} rows (${g.gridH}px)`);
+          assert.deepEqual(g.offscreen, [], `${tag} Character Select: controls off-screen ${JSON.stringify(g.offscreen)}`);
+          assert.equal(g.pageScroll, false, `${tag} Character Select: screen overflows the viewport`);
+          assert.equal(g.bioShown, false, `${tag} Character Select: bio column should collapse behind Specials & Bio`);
+          evidence.push(`${tag} ${g.rows} rows`);
+          if (tw === 667 && players === '4') await t.page.screenshot({ path: path.join(OUT_DIR, '14-css-landscape-667-4p.png') });
+        }
+        // The rules bar scrolls sideways; its last control can be scrolled into view.
+        const lastRule = await t.frame.evaluate(() => {
+          const bar = document.getElementById('css-rules-bar');
+          bar.scrollLeft = bar.scrollWidth;
+          const b = bar.lastElementChild.getBoundingClientRect();
+          return { r: b.right, l: b.left };
+        });
+        assert.ok(lastRule.r <= tw + 0.5 && lastRule.l >= 0, `${tw}x${th}: last rules control unreachable ${JSON.stringify(lastRule)}`);
+        // Specials & Bio still opens as an overlay.
+        await t.frame.click('#btn-css-bio-toggle');
+        await t.page.waitForTimeout(200);
+        assert.ok(await t.frame.evaluate(() => getComputedStyle(document.getElementById('css-bio-panel')).display !== 'none'),
+          `${tw}x${th}: Specials & Bio overlay did not open`);
+        await t.ctx.close();
+      }
+      // Desktop keeps the wide layout: one-line header, 7-column grid, bio column visible.
+      const d = await openFrame({ viewport: { width: 1280, height: 720 } });
+      await d.frame.click('#btn-vs-mode');
+      await d.page.waitForTimeout(400);
+      const dg = await d.frame.evaluate(() => ({
+        cols: getComputedStyle(document.getElementById('css-grid')).gridTemplateColumns.split(' ').length,
+        bio: getComputedStyle(document.getElementById('css-bio-panel')).display !== 'none',
+        tileCanvas: Math.round(document.querySelector('#css-grid canvas').getBoundingClientRect().height),
+      }));
+      assert.deepEqual(dg, { cols: 7, bio: true, tileCanvas: 66 }, `Desktop Character Select changed: ${JSON.stringify(dg)}`);
+      await d.ctx.close();
+      console.log(`PASS: Landscape-phone Character Select shows >= 1.8 fighter rows with all controls on-screen (${evidence.join('; ')}); desktop unchanged`);
     }
 
     // C. Denied localStorage still plays
