@@ -1919,6 +1919,10 @@ function setPadFocus(el) {
   }
   app.padFocusEl = el;
   el.classList.add('pad-focus');
+  // Move browser focus with the ring, so Tab continues from it and there is only one focus indicator.
+  if (document.activeElement !== el) {
+    try { el.focus({ preventScroll: true }); } catch {}
+  }
   try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch {}
   if (el.classList.contains('css-tile') && el.dataset.fighterId) {
     renderBioPanel(getFighterById(el.dataset.fighterId), 0);
@@ -2047,7 +2051,10 @@ function handleGamepadMenus() {
   updatePadHintBar(Boolean(nav.connected), nav.padName || '', nav.padCount || 0);
   if (!nav.connected && !nav.keyboardActive) return;
   if (!app.padFocusEl || !getFocusableInActiveScreen().includes(app.padFocusEl)) {
-    focusDefaultForScreen();
+    // Start from the control the player already focused (Tab or click), if it is on this screen.
+    const active = document.activeElement;
+    if (active && getFocusableInActiveScreen().includes(active)) setPadFocus(active);
+    else focusDefaultForScreen();
   }
 
   // 1-click Gamepad Button Rebinding inside Controller Config
@@ -2594,6 +2601,12 @@ function wireUi() {
     clearPadFocus();
     if (e.pointerType === 'touch') { app.seenPhysicalKey = false; updateTouchVisibility(); }
   }, { passive: true });
+  // Tab moves the menu ring too. Mouse clicks don't match :focus-visible, so they don't draw it.
+  document.addEventListener('focusin', (e) => {
+    const el = e.target;
+    if (app.screen === 'match' || el === app.padFocusEl || !el?.matches?.(':focus-visible')) return;
+    if (getFocusableInActiveScreen().includes(el)) setPadFocus(el);
+  });
   window.addEventListener('keydown', () => {
     unlockOnce();
     app.seenPhysicalKey = true;

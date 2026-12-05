@@ -362,9 +362,9 @@ export class InputManager {
       if (event.ctrlKey || event.metaKey || target?.closest?.('input[type="text"], textarea, [contenteditable="true"]')) return;
       if (this.menuMode) {
         if (!MENU_NAV_KEYS.has(code)) return;
-        const onNativeControl = Boolean(target?.closest?.('button, a, select, input'));
-        if (code === 'Enter' && onNativeControl) return;
-        if (target?.tagName === 'SELECT' && (code === 'ArrowUp' || code === 'ArrowDown')) return;
+        // Enter and Up/Down go through the menu queue even on a focused button or select, so they act on
+        // the highlighted control (which main.js keeps focused) and a held Enter doesn't repeat-click.
+        if (code === 'Enter' && target?.closest?.('a[href]')) return;
         if (target?.tagName === 'INPUT' && target.type === 'range' && (code === 'ArrowLeft' || code === 'ArrowRight')) return;
         this.activeMode = 'keyboard';
         if (code === 'ArrowUp' || code === 'KeyW') this.kbMenuQueue.push('up');
