@@ -1310,7 +1310,8 @@ async function runHostStallUnitTests() {
       init: () => new Promise((r) => { finishInit = r; }),
       player: { get: async () => ({ id: 'u1', name: 'Late Host' }) },
       requestStats: async () => true,
-      saves: { load: async () => ({ matchesWon: 7 }), save: async () => true },
+      // The first load hangs too, so only the late init (not a load response) can clear the stall.
+      saves: { load: (() => { let n = 0; return () => (n++ === 0 ? never() : Promise.resolve({ matchesWon: 7 })); })(), save: async () => true },
     } };
     let bridge = createDpadBridge({ hostTimeoutMs: TIMEOUT });
     const initRes = await within(bridge.init(), 1000, 'init() with hung sdk.init');
