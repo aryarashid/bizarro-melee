@@ -32,6 +32,17 @@ html, body {
 }
 
 [hidden] { display: none !important; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
 
 #game-canvas-3d,
 #game-canvas {
@@ -79,7 +90,24 @@ html, body {
   transform: translateY(-2px);
   border-color: var(--accent);
   box-shadow: 0 6px 20px rgba(56, 245, 255, 0.25);
-  outline: none;
+}
+.btn:focus-visible,
+.css-tile:focus-visible,
+.stage-card:focus-visible,
+.event-card:focus-visible,
+.port-tab:focus-visible,
+.rebind-btn:focus-visible,
+.ctrl-pad-tab:focus-visible,
+.port-controls button:focus-visible,
+.port-controls select:focus-visible,
+.rule-chip select:focus-visible,
+.train-chip select:focus-visible,
+.setting-row input:focus-visible,
+.setting-row select:focus-visible,
+.invite-row input:focus-visible,
+.touch-btn:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
 }
 .btn:active { transform: translateY(0); }
 
@@ -204,9 +232,6 @@ html, body {
   gap: 7px;
 }
 @media (min-width: 561px) {
-  .title-footer-actions {
-    flex-wrap: nowrap;
-  }
   .title-footer-actions .btn-sm {
     padding: 7px 11px;
     font-size: 0.76rem;
@@ -427,7 +452,6 @@ html, body {
 .css-tile:hover, .css-tile:focus-visible {
   transform: translateY(-2px);
   border-color: var(--gold);
-  outline: none;
 }
 .css-tile.sel-p0 { border-color: #ff4b5c; box-shadow: 0 0 0 2px rgba(255, 75, 92, 0.45); }
 .css-tile.sel-p1 { border-color: #3898ff; box-shadow: 0 0 0 2px rgba(56, 152, 255, 0.45); }
@@ -492,6 +516,14 @@ html, body {
   gap: 8px;
 }
 .bio-head { display: flex; gap: 10px; align-items: center; }
+.bio-head > div { flex: 1; min-width: 0; }
+.css-bio-close { display: none; }
+.css-bio-panel.bio-open .css-bio-close {
+  display: inline-flex;
+  align-self: flex-start;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 .bio-head canvas {
   width: 86px;
   height: 86px;
@@ -678,15 +710,16 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
   margin-bottom: 14px;
 }
-.modal-head h2 { margin: 0; font-size: 1.25rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.modal-head h2 { margin: 0; font-size: 1.25rem; text-transform: uppercase; letter-spacing: 0.04em; min-width: 0; }
 
 /* STAGE GRID */
 .stage-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   gap: 10px;
 }
 .stage-card {
@@ -1169,7 +1202,7 @@ html, body {
 .results-kicker { color: var(--gold); font-weight: 900; font-size: 0.85rem; letter-spacing: 0.16em; text-align: center; }
 .results-winner { margin: 4px 0; text-align: center; font-family: var(--font-display); font-size: clamp(1.8rem, 5vw, 3rem); letter-spacing: 0.05em; }
 .results-sub { text-align: center; color: var(--text-dim); margin: 0 0 14px; font-size: 0.9rem; }
-.results-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 16px; }
+.results-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px; margin-bottom: 16px; }
 .result-stat-card {
   background: rgba(255, 255, 255, 0.05);
   border: 2px solid rgba(255, 255, 255, 0.14);
@@ -1208,7 +1241,7 @@ html, body {
   padding: 12px;
 }
 .controls-box h3 { margin: 0 0 8px; font-size: 0.9rem; color: var(--accent); text-transform: uppercase; }
-.controls-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; font-size: 0.78rem; color: var(--text-dim); }
+.controls-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 10px; font-size: 0.78rem; color: var(--text-dim); }
 .controls-cols ul { margin: 6px 0 0; padding-left: 16px; display: grid; gap: 4px; }
 kbd {
   display: inline-block;
@@ -1233,6 +1266,7 @@ kbd {
 .invite-row { display: flex; gap: 6px; margin-top: 4px; }
 .invite-row input {
   flex: 1;
+  min-width: 0;
   background: #0d0b22;
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 8px;
@@ -1846,7 +1880,7 @@ body[data-layout="portrait"] .css-ports:has(> .port-card:only-child) {
 /* BIZARRO EVENT MATCHES, TEAM BADGES, TRAINING LAB & PODIUM RESULTS */
 .events-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
   gap: 10px;
 }
 .event-card {
@@ -1968,7 +2002,7 @@ body[data-layout="portrait"] .css-ports:has(> .port-card:only-child) {
   overflow: hidden;
   background: linear-gradient(170deg, rgba(22, 18, 52, 0.82), rgba(12, 10, 32, 0.92));
   backdrop-filter: blur(8px);
-  max-height: min(46vh, 336px);
+  max-height: min(56vh, 22rem);
   padding: 10px 14px;
 }
 .results-card-podium .results-kicker,
@@ -1981,7 +2015,7 @@ body[data-layout="portrait"] .css-ports:has(> .port-card:only-child) {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr));
   gap: 8px;
   margin-bottom: 8px;
 }
@@ -2075,17 +2109,72 @@ body[data-layout="portrait"] .css-ports:has(> .port-card:only-child) {
   flex-shrink: 0;
 }
 body[data-layout="portrait"] .results-card-podium {
-  max-height: 48vh;
-  padding: 10px 12px;
+  max-height: 58vh;
+  padding: 8px 10px;
+}
+@media (max-width: 480px) {
+  .modal-card { padding: 14px 12px; }
+  #screen-controller .modal-card { padding: 10px 10px; }
+  .modal-head > :first-child { order: 1; }
+  .modal-head > :last-child { order: 2; margin-left: auto; }
+  .modal-head > :last-child:empty { display: none; }
+  .modal-head h2 {
+    order: 3;
+    flex: 1 0 100%;
+    text-align: center;
+    font-size: 1rem;
+  }
+  .results-card-podium .results-actions { gap: 6px; }
+  .results-card-podium .results-actions .btn {
+    padding: 7px 10px;
+    font-size: 0.76rem;
+  }
+}
+/* Compact 320px portrait screens: prevent left touch stick from overlapping right button cluster
+   while preserving >= 44px touch targets, and keep Controller rebind buttons single-column. */
+@media (max-width: 359px) {
+  .rebind-list { grid-template-columns: 1fr; }
+  .touch-stick-zone {
+    left: max(6px, env(safe-area-inset-left));
+    bottom: max(18px, env(safe-area-inset-bottom));
+    width: 108px;
+    height: 108px;
+  }
+  .touch-stick-base { width: 96px; height: 96px; }
+  .touch-stick-knob {
+    width: 44px;
+    height: 44px;
+    margin-left: -22px;
+    margin-top: -22px;
+  }
+  .touch-buttons {
+    right: max(6px, env(safe-area-inset-right));
+    width: 184px;
+  }
+  .touch-a { right: 2px; width: 58px; height: 58px; }
+  .touch-b { right: 66px; bottom: 4px; width: 52px; height: 52px; }
+  .touch-jump { right: 64px; bottom: 82px; width: 50px; height: 50px; }
+  .touch-grab { right: 4px; bottom: 110px; }
+  .touch-shield { right: 122px; bottom: 48px; width: 44px; height: 44px; }
+  .touch-sh { right: 120px; bottom: 104px; }
+  .touch-smash { right: 128px; bottom: 0; }
 }
 @media (max-height: 500px) {
-  .results-card-podium {
+  body[data-layout] .results-card-podium {
     max-height: 76vh;
     padding: 6px 10px;
   }
   .results-card-podium .results-winner { font-size: 1.2rem; }
   .results-card-podium .results-sub { margin-bottom: 4px; font-size: 0.72rem; }
   .results-card-podium .results-actions .btn { padding: 6px 12px; font-size: 0.74rem; }
+}
+/* Ultra-short viewports (e.g. 400% browser zoom at 320x256): let Character Select scroll vertically
+   instead of collapsing the fighter grid to 0px and clipping port cards off the bottom. */
+@media (max-height: 340px) {
+  .screen-css { overflow-y: auto; }
+  .screen-css .css-body { flex: 1 0 auto; min-height: 150px; }
+  .screen-css .css-grid { overflow-y: visible; }
+  body[data-layout] .results-card-podium { max-height: 88vh; }
 }
 .hud-banner.sudden-death {
   color: #ff4b5c;
@@ -2193,4 +2282,117 @@ body[data-touch="1"][data-mode="training"] .hud-tech-feed {
 @media (max-width: 760px) {
   body[data-touch="1"] #btn-hud-hitboxes,
   body[data-touch="1"] #btn-hud-reset { display: none; }
+}
+
+/* Windows High Contrast / Forced Colors: keep menus and HUD cards opaque over the 3D arena,
+   preserve visible stat/HP fills and stock pips, and distinguish active/selected/focused states. */
+@media (forced-colors: active) {
+  .screen-css,
+  .screen-modal,
+  .title-card,
+  .modal-card,
+  .css-bio-panel,
+  .hud-card,
+  .hud-pill,
+  .hud-kb-cue,
+  .hud-training-bar,
+  .hud-homerun,
+  .hud-vs-splash,
+  .pad-hint-bar,
+  .tech-pill,
+  .touch-stick-base {
+    background-image: none !important;
+    background-color: Canvas !important;
+    color: CanvasText !important;
+    border-color: CanvasText !important;
+    backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
+  .btn,
+  .css-tile,
+  .port-card,
+  .stage-card,
+  .event-card,
+  .port-tab,
+  .rebind-btn,
+  .ctrl-pad-tab,
+  .touch-btn {
+    background-image: none !important;
+    background-color: ButtonFace !important;
+    color: ButtonText !important;
+    border-color: ButtonBorder !important;
+    box-shadow: none !important;
+  }
+  .game-title { line-height: 1.08; }
+  .title-top {
+    color: CanvasText !important;
+    text-shadow: none !important;
+  }
+  .title-main {
+    background: none !important;
+    background-clip: border-box !important;
+    -webkit-background-clip: border-box !important;
+    color: CanvasText !important;
+    -webkit-text-fill-color: CanvasText !important;
+    filter: none !important;
+  }
+  .hud-timer,
+  .hud-banner,
+  .hud-pct,
+  .vs-badge {
+    color: CanvasText !important;
+    text-shadow: none !important;
+  }
+  .stat-bar,
+  .boss-hp-bar {
+    background-color: Canvas !important;
+    border: 1px solid CanvasText !important;
+  }
+  .stat-bar > i,
+  .boss-hp-fill {
+    forced-color-adjust: none;
+    background-image: none !important;
+    background-color: Highlight !important;
+  }
+  .stock-pip,
+  .touch-stick-knob {
+    forced-color-adjust: none;
+    background-image: none !important;
+    background-color: Highlight !important;
+    border: 2px solid CanvasText !important;
+  }
+  .port-tab.active,
+  .ctrl-pad-tab.active,
+  .btn[aria-pressed="true"],
+  .css-bio-toggle[aria-expanded="true"],
+  .css-ready-banner,
+  .rebind-btn.listening,
+  .touch-btn.pressed,
+  .tile-badge,
+  .port-tag,
+  .cursor-token {
+    forced-color-adjust: none;
+    background-image: none !important;
+    background-color: Highlight !important;
+    color: HighlightText !important;
+    border-color: Highlight !important;
+  }
+  .rebind-btn.listening kbd {
+    background-color: transparent !important;
+    color: HighlightText !important;
+    border: 1px solid HighlightText !important;
+  }
+  .css-tile.sel-p0,
+  .css-tile.sel-p1,
+  .css-tile.sel-p2,
+  .css-tile.sel-p3,
+  .css-tile.sel-both {
+    border: 3px solid Highlight !important;
+  }
+  :focus-visible,
+  .pad-focus {
+    outline: 3px solid Highlight !important;
+    outline-offset: 2px !important;
+    box-shadow: none !important;
+  }
 }
