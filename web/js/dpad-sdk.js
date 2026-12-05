@@ -40,10 +40,14 @@ const safeCall = async (object, key, args = [], fallback = null) => {
 function parsed(value) {
   try {
     const data = typeof value === 'string' ? JSON.parse(value) : value;
-    return data && typeof data === 'object' ? data : null;
+    return data && typeof data === 'object' && !Array.isArray(data) ? data : null;
   } catch {
     return null;
   }
+}
+
+function plainObj(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 }
 
 function playerProfile(player) {
@@ -67,6 +71,7 @@ export function createDpadBridge({
   hostTimeoutMs = HOST_TIMEOUT_MS, saveIntervalMs = SAVE_INTERVAL_MS, saveRetryMs = SAVE_RETRY_MS,
 } = {}) {
   const memory = new Map();
+  const unpersisted = new Set();
   const saves = new Map();
   const readyPeers = new Set();
   const users = new Map();
@@ -105,28 +110,42 @@ export function createDpadBridge({
   }
 
   function readLocal(key) {
-    if (memory.has(key)) return memory.get(key);
-    try {
-      return globalThis.window?.localStorage?.getItem(STORAGE_PREFIX + key) ?? null;
-    } catch {
-      return null;
+    if (!unpersisted.has(key)) {
+      try {
+        const storage = globalThis.window?.localStorage;
+        if (storage) {
+          const val = storage.getItem(STORAGE_PREFIX + key);
+          if (val == null) memory.delete(key);
+          else memory.set(key, val);
+          return val ?? null;
+        }
+      } catch {
+        // Fall back to the in-memory copy when storage is denied.
+      }
     }
+    return memory.has(key) ? memory.get(key) : null;
   }
 
   function writeLocal(key, value) {
     memory.set(key, value);
     try {
       const storage = globalThis.window?.localStorage;
-      if (!storage) return false;
+      if (!storage) {
+        unpersisted.add(key);
+        return false;
+      }
       storage.setItem(STORAGE_PREFIX + key, value);
+      unpersisted.delete(key);
       return true;
     } catch {
+      unpersisted.add(key);
       return false;
     }
   }
 
   function removeLocal(key) {
     memory.delete(key);
+    unpersisted.delete(key);
     try {
       globalThis.window?.localStorage?.removeItem(STORAGE_PREFIX + key);
     } catch {
@@ -266,16 +285,43 @@ export function createDpadBridge({
     return player ? { ...player } : null;
   }
 
+  function queueDirtyLocal(slot, localObj) {
+    if (saves.get(slot)?.dirty) return;
+    const raw = JSON.stringify(localObj);
+    saves.set(slot, { raw, dirty: true, queued: true, receipts: [], failures: 0, retryAt: 0 });
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    void flushSaves();
+  }
+
   async function loadSave(slot = 'default') {
     if (typeof slot !== 'string' || !VALID_SLOT.test(slot)) return null;
     const key = 'save:' + slot;
     const local = () => parsed(readLocal(key));
     const pending = saves.get(slot);
-    if (pending?.dirty || readLocal('dirty:' + key) === '1') return local();
+    if (pending?.dirty) return local();
+    if (readLocal('dirty:' + key) === '1') {
+      const localObj = local();
+      if (localObj) {
+        // Re-queue unsynced local data from before a reload so it flushes to the host and clears dirty.
+        queueDirtyLocal(slot, localObj);
+        return localObj;
+      }
+      // Orphaned dirty marker with missing/corrupted local payload: clear it so cloud recovery can run.
+      removeLocal('dirty:' + key);
+    }
     const { value: loaded } = await hostWait(safeCall(sdk?.saves, 'load', [slot]), null);
     const remote = parsed(loaded);
     // A save queued during the network read is newer than its response.
-    if (saves.get(slot)?.dirty || readLocal('dirty:' + key) === '1') return local();
+    if (saves.get(slot)?.dirty || readLocal('dirty:' + key) === '1') {
+      const localObj = local();
+      if (localObj) {
+        queueDirtyLocal(slot, localObj);
+        return localObj;
+      }
+    }
     if (remote) {
       writeLocal(key, JSON.stringify(remote));
       return remote;
@@ -333,7 +379,7 @@ export function createDpadBridge({
       const raw = JSON.stringify(obj);
       if (typeof raw !== 'string') return { saved: false, durable: false };
       const local = writeLocal('save:' + slot, raw);
-      writeLocal('dirty:save:' + slot, '1');
+      if (local) writeLocal('dirty:save:' + slot, '1');
       let entry = saves.get(slot);
       if (!entry) {
         entry = { raw, dirty: true, queued: true, receipts: [], failures: 0, retryAt: 0 };
@@ -373,17 +419,25 @@ export function createDpadBridge({
     const arcade = int(result.classicScore, BOARDS['classic-score']);
     const targetsTime = int(result.targetsTimeMs, BOARDS['targets-time']);
     const multiman = int(result.multimanKos, BOARDS['multiman-kos']);
-    const saved = parsed(readLocal('records')) ?? {};
-    saved.stats ??= {};
-    saved.boards ??= {};
-    saved.achievements ??= {};
-    for (const key of Object.keys(additions)) saved.stats[key] = int((saved.stats[key] || 0) + additions[key], 999999);
-    saved.stats.homerun_best = Math.max(saved.stats.homerun_best || 0, distance);
+    const rawSaved = parsed(readLocal('records')) ?? {};
+    const prevStats = plainObj(rawSaved.stats);
+    const prevBoards = plainObj(rawSaved.boards);
+    const prevAch = plainObj(rawSaved.achievements);
+    const saved = { stats: {}, boards: {}, achievements: {} };
+    for (const [k, v] of Object.entries(prevAch)) if (v === true) saved.achievements[k] = true;
+    for (const key of Object.keys(additions)) {
+      saved.stats[key] = int(int(prevStats[key], 999999) + additions[key], 999999);
+    }
+    saved.stats.homerun_best = Math.max(int(prevStats.homerun_best, BOARDS['homerun-distance']), distance);
     saved.boards['homerun-distance'] = saved.stats.homerun_best;
-    saved.boards['classic-score'] = Math.max(saved.boards['classic-score'] || 0, arcade);
+    saved.boards['classic-score'] = Math.max(int(prevBoards['classic-score'], BOARDS['classic-score']), arcade);
     saved.boards['ko-total'] = saved.stats.kos_scored;
-    if (targetsTime > 0) saved.boards['targets-time'] = Math.min(saved.boards['targets-time'] || Infinity, targetsTime);
-    if (multiman > 0) saved.boards['multiman-kos'] = Math.max(saved.boards['multiman-kos'] || 0, multiman);
+    const prevTargets = int(prevBoards['targets-time'], BOARDS['targets-time']);
+    if (targetsTime > 0) saved.boards['targets-time'] = prevTargets > 0 ? Math.min(prevTargets, targetsTime) : targetsTime;
+    else if (prevTargets > 0) saved.boards['targets-time'] = prevTargets;
+    const prevMultiman = int(prevBoards['multiman-kos'], BOARDS['multiman-kos']);
+    if (multiman > 0) saved.boards['multiman-kos'] = Math.max(prevMultiman, multiman);
+    else if (prevMultiman > 0) saved.boards['multiman-kos'] = prevMultiman;
     const unlocks = {
       sweetspot_king: !!result.sweetspotKo, mitt_slayer: !!result.classicCleared, homerun_hero: distance >= 1000,
     };
@@ -449,7 +503,7 @@ export function createDpadBridge({
         return { ...entry, username: name, globalRank: rank, name, rank };
       });
     }
-    const score = parsed(readLocal('records'))?.boards?.[id] ?? 0;
+    const score = int(plainObj(parsed(readLocal('records'))?.boards)[id], BOARDS[id]);
     return score > 0 ? [{
       userId: player?.id ?? 'local', username: player?.name || 'You (local)', score, globalRank: 1, timestamp: 0,
       name: player?.name || 'You (local)', rank: 1,

@@ -1285,6 +1285,206 @@ async function runUnitTests() {
   await runKeyboardCueUnitTests();
   await runHostStallUnitTests();
   await runSaveRetryUnitTests();
+  await runReliabilityWave2UnitTests();
+}
+
+// Reliability wave 2: interrupted save reload flush, corrupted records/controller recovery,
+// multi-tab localStorage freshness, and background tab audio suspension.
+async function runReliabilityWave2UnitTests() {
+  const { createDpadBridge } = await import('../web/js/dpad-sdk.js');
+  const { InputManager } = await import('../web/js/input.js');
+  const { SoundEngine } = await import('../web/js/audio.js');
+  const hadWindow = 'window' in globalThis;
+  const prevWindow = globalThis.window;
+  const until = async (check, ms, label) => {
+    const end = Date.now() + ms;
+    while (!check()) {
+      if (Date.now() > end) throw new Error(`${label} (timed out after ${ms}ms)`);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+  };
+  const mkStorage = () => {
+    const map = new Map();
+    return {
+      map,
+      api: {
+        getItem: (k) => (map.has(k) ? map.get(k) : null),
+        setItem: (k, v) => { map.set(k, String(v)); },
+        removeItem: (k) => { map.delete(k); },
+      },
+    };
+  };
+  const fast = { hostTimeoutMs: 60, saveIntervalMs: 5, saveRetryMs: 5 };
+  try {
+    // 1. Interrupted host save across reload: dirty local save must flush to host and clear dirty marker
+    {
+      const ls = mkStorage();
+      ls.map.set('bizarro-melee:v1:save:records', JSON.stringify({ matchesWon: 6 }));
+      ls.map.set('bizarro-melee:v1:dirty:save:records', '1');
+      const stored = new Map();
+      globalThis.window = {
+        localStorage: ls.api,
+        dpad: {
+          version: 2,
+          init: async () => ({ version: 2, player: { id: 'u-rel', name: 'P' } }),
+          player: { get: async () => ({ id: 'u-rel', name: 'P' }) },
+          requestStats: async () => true,
+          saves: {
+            load: async (slot) => stored.get(slot) ?? null,
+            save: async (raw, slot) => { stored.set(slot, raw); return true; },
+          },
+        },
+      };
+      const bridge = createDpadBridge(fast);
+      await bridge.init();
+      const loaded = await bridge.loadSave('records');
+      assert.deepEqual(loaded, { matchesWon: 6 }, 'Dirty local save must be returned on reload');
+      await until(() => stored.has('records'), 500, 'Dirty local save from before reload must flush to host');
+      assert.equal(ls.map.has('bizarro-melee:v1:dirty:save:records'), false, 'Dirty marker must clear once host accepts flushed save');
+      // After dirty marker clears, newer host updates from another device are loaded cleanly.
+      stored.set('records', JSON.stringify({ matchesWon: 9 }));
+      assert.deepEqual(await bridge.loadSave('records'), { matchesWon: 9 }, 'Cleared dirty marker must allow future host loads');
+    }
+
+    // 2. Orphaned dirty flag with corrupted/array local payload must recover from host save
+    {
+      for (const badRaw of ['{bad json', '[]', 'null']) {
+        const ls = mkStorage();
+        ls.map.set('bizarro-melee:v1:save:settings', badRaw);
+        ls.map.set('bizarro-melee:v1:dirty:save:settings', '1');
+        globalThis.window = {
+          localStorage: ls.api,
+          dpad: {
+            version: 2,
+            init: async () => ({ version: 2, player: { id: 'u-rec', name: 'P' } }),
+            player: { get: async () => ({ id: 'u-rec', name: 'P' }) },
+            requestStats: async () => true,
+            saves: {
+              load: async (slot) => (slot === 'settings' ? JSON.stringify({ muted: true, sfx: 0.4 }) : null),
+              save: async () => true,
+            },
+          },
+        };
+        const bridge = createDpadBridge(fast);
+        await bridge.init();
+        const recovered = await bridge.loadSave('settings');
+        assert.deepEqual(recovered, { muted: true, sfx: 0.4 },
+          `Orphaned dirty flag with corrupted local (${badRaw}) must recover from host`);
+        assert.equal(ls.map.has('bizarro-melee:v1:dirty:save:settings'), false,
+          `Orphaned dirty flag (${badRaw}) must be cleared`);
+      }
+    }
+
+    // 3. Corrupted internal local records key (array, primitive subfields, bad types/negatives) must not break recordMatchResult or getLeaderboard
+    {
+      for (const corrupt of [
+        '[]',
+        '{"stats":"bad","boards":null,"achievements":123}',
+        '{"stats":{"kos_scored":"12","homerun_best":"abc"},"boards":{"targets-time":-5,"multiman-kos":"bad"}}',
+      ]) {
+        const ls = mkStorage();
+        ls.map.set('bizarro-melee:v1:records', corrupt);
+        globalThis.window = { localStorage: ls.api };
+        const bridge = createDpadBridge(fast);
+        await bridge.recordMatchResult({
+          won: true, kos: 3, wavedashes: 2, homerunFeet: 450, targetsTimeMs: 12500, multimanKos: 14,
+        });
+        const hr = await bridge.getLeaderboard('homerun-distance');
+        const ko = await bridge.getLeaderboard('ko-total');
+        const tg = await bridge.getLeaderboard('targets-time');
+        const mm = await bridge.getLeaderboard('multiman-kos');
+        assert.equal(hr[0]?.score, 450, `Corrupted records (${corrupt}) broke homerun leaderboard`);
+        assert.equal(ko[0]?.score, 3, `Corrupted records (${corrupt}) broke ko-total leaderboard`);
+        assert.equal(tg[0]?.score, 12500, `Corrupted records (${corrupt}) kept invalid targets-time (${tg[0]?.score})`);
+        assert.equal(mm[0]?.score, 14, `Corrupted records (${corrupt}) broke multiman-kos leaderboard`);
+        const persisted = JSON.parse(ls.map.get('bizarro-melee:v1:records'));
+        assert.ok(persisted && typeof persisted === 'object' && !Array.isArray(persisted),
+          `Persisted records must be a plain object after recovering from ${corrupt}`);
+      }
+    }
+
+    // 4. Multi-tab localStorage freshness: writes from Tab A are visible to Tab B without reload
+    {
+      const ls = mkStorage();
+      ls.map.set('bizarro-melee:v1:save:settings', JSON.stringify({ muted: false, sfx: 0.8 }));
+      globalThis.window = { localStorage: ls.api };
+      const tabA = createDpadBridge(fast);
+      const tabB = createDpadBridge(fast);
+      assert.deepEqual(await tabB.loadSave('settings'), { muted: false, sfx: 0.8 });
+      await tabA.saveData({ muted: true, sfx: 0.3 }, 'settings');
+      assert.deepEqual(await tabB.loadSave('settings'), { muted: true, sfx: 0.3 },
+        'Tab B must observe Tab A localStorage writes instead of returning stale memory cache');
+    }
+
+    // 5. Corrupted empty-array controller binds must not unbind keyboard or override gamepad defaults
+    {
+      const im = new InputManager({ rootEl: null });
+      im.setConfig({
+        keyBinds: { attack: [], jump: [], special: ['KeyX'] },
+        padBinds: { attack: [], shield: [] },
+      });
+      const cfg = im.getConfig();
+      assert.ok(cfg.keyBinds.attack.length > 0, 'Empty keyBinds.attack array must not unbind keyboard attack');
+      assert.ok(cfg.keyBinds.jump.length > 0, 'Empty keyBinds.jump array must not unbind keyboard jump');
+      assert.deepEqual(cfg.keyBinds.special, ['KeyX'], 'Valid bindings in the same config must still apply');
+      assert.equal(cfg.padBinds.attack, null, 'Empty padBinds.attack array must not override gamepad hardware layout');
+      assert.equal(cfg.padBinds.shield, null, 'Empty padBinds.shield array must not override gamepad hardware layout');
+    }
+
+    // 6. SoundEngine background visibility suspends running AudioContext and resumes on return
+    {
+      const snd = new SoundEngine();
+      let suspendCalls = 0;
+      let resumeCalls = 0;
+      snd.ctx = {
+        state: 'running',
+        currentTime: 1,
+        suspend: async () => { suspendCalls++; snd.ctx.state = 'suspended'; },
+        resume: async () => { resumeCalls++; snd.ctx.state = 'running'; },
+      };
+      snd.setBackgrounded(true);
+      assert.equal(suspendCalls, 1, 'Hiding tab must suspend running AudioContext');
+      assert.equal(snd.ctx.state, 'suspended');
+      snd.setBackgrounded(false);
+      assert.equal(resumeCalls, 1, 'Returning to tab must resume AudioContext suspended for background');
+      assert.equal(snd.ctx.state, 'running');
+      // If context was already suspended before hiding, returning must not auto-resume it.
+      snd.ctx.state = 'suspended';
+      snd.setBackgrounded(true);
+      snd.setBackgrounded(false);
+      assert.equal(resumeCalls, 1, 'Returning to tab must not auto-resume an AudioContext that was already suspended');
+      // Quick tab switch while suspend() is still async/pending must still queue resume().
+      snd.ctx.state = 'running';
+      snd.ctx.suspend = async () => { suspendCalls++; }; // state not yet flipped synchronously
+      snd.setBackgrounded(true);
+      snd.setBackgrounded(false);
+      assert.equal(resumeCalls, 2, 'Quick return while suspend() is pending must still call resume()');
+    }
+
+    // 7. Quota failure on saveData must not write a persistent dirty marker for stale localStorage data
+    {
+      const ls = mkStorage();
+      ls.map.set('bizarro-melee:v1:save:records', JSON.stringify({ matchesWon: 5 }));
+      const quotaApi = {
+        getItem: (k) => ls.api.getItem(k),
+        removeItem: (k) => ls.api.removeItem(k),
+        setItem: (k, v) => {
+          if (k.endsWith(':save:records')) throw new Error('QuotaExceededError');
+          ls.api.setItem(k, v);
+        },
+      };
+      globalThis.window = { localStorage: quotaApi };
+      const bridge = createDpadBridge(fast);
+      await bridge.saveData({ matchesWon: 8 }, 'records');
+      assert.equal(ls.map.has('bizarro-melee:v1:dirty:save:records'), false,
+        'Failed localStorage payload write must not write a persistent dirty marker for stale disk data');
+      assert.deepEqual(await bridge.loadSave('records'), { matchesWon: 8 },
+        'Current session still reads the newer in-memory snapshot after quota error');
+    }
+  } finally {
+    if (hadWindow) globalThis.window = prevWindow; else delete globalThis.window;
+  }
+  console.log('PASS: Reliability wave 2 unit tests (reload dirty-save flush, corrupted records/controller recovery, multi-tab sync, background audio)');
 }
 
 // A dpad saves.save that fails once (a network blip) must be retried. In a sandboxed iframe with no
@@ -2718,6 +2918,133 @@ async function runBrowserProof() {
       console.log('PASS: Training Lab hitboxes stay in Training; the saved hitbox setting is untouched');
     }
 
+    // D1c. Reliability wave 2 browser checks:
+    //      1) Corrupted settings volumes & empty-array controller binds fall back cleanly on boot.
+    //      2) Exiting Classic Arcade to Character Select resets the run to Stage 1 / score 0.
+    //      3) Pause -> Controller -> Back preserves Training data-mode, and Escape key-repeat does not unpause.
+    //      4) Touch stick & buttons reset cleanly on Pause/Blur with no setPointerCapture errors.
+    {
+      // 1) Corrupted settings & controller saves
+      const seedCorrupt = {
+        fn: () => {
+          try {
+            localStorage.setItem('bizarro-melee:v1:save:settings', '{"sfx":-5,"music":99,"muted":"yes","use3D":123}');
+            localStorage.setItem('bizarro-melee:v1:save:controller', '{"keyBinds":{"attack":[],"jump":[]},"padBinds":{"attack":[]}}');
+          } catch {}
+        },
+      };
+      const cs = await openFrame({ __initScript: seedCorrupt });
+      const volState = await cs.frame.evaluate(() => ({
+        sfx: document.getElementById('inp-sfx-vol').value,
+        music: document.getElementById('inp-music-vol').value,
+        mute: document.getElementById('inp-mute').checked,
+      }));
+      assert.equal(volState.sfx, '0.8', `Out-of-range settings.sfx must keep default 0.8 (got ${volState.sfx})`);
+      assert.equal(volState.music, '0.55', `Out-of-range settings.music must keep default 0.55 (got ${volState.music})`);
+      assert.equal(volState.mute, false, 'Non-boolean settings.muted must keep default false');
+      await cs.frame.locator('#btn-quick-fight').click();
+      await cs.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getMatch()?.status === 'playing', null, { timeout: 8000 });
+      await cs.page.keyboard.press('KeyJ');
+      await cs.page.waitForTimeout(80);
+      const attacked = await cs.frame.evaluate(() => {
+        const f0 = window.__BIZARRO_MELEE__.getMatch()?.fighters?.[0];
+        return Boolean(f0 && (f0.moveKey || f0.state === 'attack'));
+      });
+      assert.equal(attacked, true, 'Corrupted empty keyBinds.attack must not disable KeyJ attack in match');
+      await cs.ctx.close();
+
+      // 2) Classic Arcade exit to Character Select resets run to Stage 1
+      const cl = await openFrame();
+      await cl.frame.locator('#btn-classic').click();
+      await cl.frame.locator('#btn-css-start').click();
+      await cl.page.waitForTimeout(150);
+      const stage1Hud = await cl.frame.locator('#hud-mode-info').textContent();
+      assert.ok(stage1Hud && stage1Hud.includes('CLASSIC 1/5'), `Expected CLASSIC 1/5, got "${stage1Hud}"`);
+      // Simulate clearing Stage 1 -> advance to Stage 2
+      await cl.frame.evaluate(() => {
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        m.status = 'ended';
+        m.winnerPort = 0;
+        m.endTimer = 0;
+        window.__BIZARRO_MELEE__.showResults();
+      });
+      await cl.frame.locator('#btn-results-next').click();
+      await cl.page.waitForTimeout(150);
+      const stage2Hud = await cl.frame.locator('#hud-mode-info').textContent();
+      assert.ok(stage2Hud && stage2Hud.includes('CLASSIC 2/5'), `Expected CLASSIC 2/5, got "${stage2Hud}"`);
+      // Pause -> Character Select -> Start Classic again -> must restart at Stage 1!
+      await cl.frame.locator('#btn-hud-pause').click();
+      await cl.frame.locator('#btn-pause-css').click();
+      await cl.frame.locator('#btn-css-start').click();
+      await cl.page.waitForTimeout(150);
+      const restartedHud = await cl.frame.locator('#hud-mode-info').textContent();
+      assert.ok(restartedHud && restartedHud.includes('CLASSIC 1/5'),
+        `Returning from Classic to CSS and starting again must reset to CLASSIC 1/5, got "${restartedHud}"`);
+      await cl.ctx.close();
+
+      // 3) Pause -> Controller Config -> Back preserves Training data-mode, and Escape repeat does not flicker pause
+      const pm = await openFrame();
+      await pm.frame.evaluate(() => {
+        document.getElementById('btn-training').click();
+        window.__BIZARRO_MELEE__.startMode('training', 'arguefield');
+      });
+      await pm.page.waitForTimeout(150);
+      assert.equal(await pm.frame.evaluate(() => document.body.dataset.mode), 'training');
+      // Press Escape to pause, then send repeated Escape keydown -> must stay paused!
+      await pm.frame.evaluate(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', repeat: false, bubbles: true, cancelable: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', repeat: true, bubbles: true, cancelable: true }));
+      });
+      await pm.page.waitForTimeout(80);
+      assert.equal(await pm.frame.evaluate(() => window.__BIZARRO_MELEE__.getState().screen), 'pause',
+        'Held Escape key-repeat must not immediately unpause the match');
+      await pm.frame.locator('#btn-pause-controller').click();
+      await pm.page.waitForTimeout(80);
+      await pm.frame.locator('#btn-controller-back').click();
+      await pm.page.waitForTimeout(80);
+      const afterBack = await pm.frame.evaluate(() => ({
+        screen: window.__BIZARRO_MELEE__.getState().screen,
+        mode: document.body.dataset.mode || '',
+      }));
+      assert.equal(afterBack.screen, 'pause', 'Back from Controller Config opened via Pause must return to Pause');
+      assert.equal(afterBack.mode, 'training', 'Returning to Pause must preserve body[data-mode="training"]');
+      await pm.frame.locator('#btn-pause-resume').click();
+      await pm.page.waitForTimeout(80);
+      assert.equal(await pm.frame.evaluate(() => document.body.dataset.mode || ''), 'training',
+        'Resuming Training match after Controller Config must keep body[data-mode="training"]');
+      await pm.ctx.close();
+
+      // 4) Touch stick & buttons reset cleanly on Pause/Blur without setPointerCapture errors
+      const tc = await openFrame({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+      await tc.frame.locator('#btn-quick-fight').tap();
+      await tc.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getMatch()?.status === 'playing', null, { timeout: 8000 });
+      const touchHeld = await tc.frame.evaluate(() => {
+        const zone = document.getElementById('touch-stick-zone');
+        const knob = document.getElementById('touch-stick-knob');
+        const btnA = document.querySelector('.touch-btn[data-touch="attack"]');
+        const r = zone.getBoundingClientRect();
+        zone.dispatchEvent(new PointerEvent('pointerdown', {
+          pointerId: 41, pointerType: 'touch', clientX: r.left + r.width / 2 + 35, clientY: r.top + r.height / 2, bubbles: true,
+        }));
+        btnA.dispatchEvent(new PointerEvent('pointerdown', {
+          pointerId: 42, pointerType: 'touch', clientX: 0, clientY: 0, bubbles: true,
+        }));
+        return { knobTransform: knob.style.transform, aPressed: btnA.classList.contains('pressed') };
+      });
+      assert.notEqual(touchHeld.knobTransform, 'translate(0px, 0px)', 'Touch stick knob should deflect on pointerdown');
+      assert.equal(touchHeld.aPressed, true, 'Touch A button should show pressed state');
+      await tc.frame.locator('#btn-hud-pause').tap();
+      await tc.page.waitForTimeout(100);
+      const touchAfterPause = await tc.frame.evaluate(() => ({
+        knobTransform: document.getElementById('touch-stick-knob').style.transform,
+        aPressed: document.querySelector('.touch-btn[data-touch="attack"]').classList.contains('pressed'),
+      }));
+      assert.equal(touchAfterPause.knobTransform, 'translate(0px, 0px)', 'Touch stick knob must recenter on Pause');
+      assert.equal(touchAfterPause.aPressed, false, 'Touch button pressed state must clear on Pause');
+      await tc.ctx.close();
+      console.log('PASS: Reliability wave 2 browser checks (corrupted settings/controller, Classic reset, Pause/Controller/Escape repeat, touch cleanup)');
+    }
+
     // D2. A dpad host call that never settles must not freeze boot (frame loop starts after init + save loads).
     for (const hang of ['init', 'saves.load']) {
       const stub = {
@@ -2919,9 +3246,29 @@ async function runBrowserProof() {
     const afterDcWinner = await hostPeer.page.locator('#results-winner').textContent();
     assert.equal(afterDcScreen, 'results', 'Disconnect must abort online match to Results No Contest');
     assert.ok(afterDcWinner && afterDcWinner.includes('DISCONNECTED'), `Expected disconnect notice, got "${afterDcWinner}"`);
+
+    // Verify disconnect AFTER a match has already reached status === 'ended' (even while on Pause overlay
+    // during post-KO GAME! banner) does NOT trap the player or steal the winner's victory, and hides Rematch.
+    await guestPeer.page.locator('#btn-hud-pause').click();
+    await guestPeer.page.evaluate(() => {
+      const m = window.__BIZARRO_MELEE__.getMatch();
+      m.status = 'ended';
+      m.winnerPort = 1;
+      m.endTimer = 8;
+      window.__emitMockDpad('P2P_PEER_DISCONNECTED', { userId: 'user-host' });
+    });
+    await guestPeer.page.waitForTimeout(250);
+    const postKoScreen = await guestPeer.page.evaluate(() => window.__BIZARRO_MELEE__.getState().screen);
+    const postKoKicker = await guestPeer.page.locator('#results-kicker').textContent();
+    const postKoWinner = await guestPeer.page.locator('#results-winner').textContent();
+    const rematchHidden = await guestPeer.page.evaluate(() => Boolean(document.getElementById('btn-results-rematch')?.hidden));
+    assert.equal(postKoScreen, 'results', 'Finished online match must still reach Results after late peer disconnect');
+    assert.equal(rematchHidden, true, 'Online Rematch button must stay hidden when opponent disconnected');
+    assert.ok(!postKoWinner?.includes('DISCONNECTED') && !postKoKicker?.includes('ENDED'),
+      `Late disconnect after KO must not turn a completed win into No Contest (kicker="${postKoKicker}", winner="${postKoWinner}")`);
     await hostPeer.ctx.close();
     await guestPeer.ctx.close();
-    console.log(`PASS: Live two-peer Playwright Online Lockstep E2E (lobby launch + sync + disconnect abort) verified`);
+    console.log(`PASS: Live two-peer Playwright Online Lockstep E2E (lobby launch + sync + disconnect abort + post-KO win preservation) verified`);
 
     // F. Live 4-Controller Local Multiplayer Browser E2E (CSS auto-4P human + PAD 1-4 badges + simultaneous 4P combat + P3 pause + Controller Config multi-pad tabs)
     const mpCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });

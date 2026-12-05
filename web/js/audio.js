@@ -210,6 +210,7 @@ export class SoundEngine {
     this.reverbWet = null;
     this.muted = false;
     this.paused = false;
+    this._suspendedForBackground = false;
     this.intensity = 0;
     this.sfxVolume = 0.8;
     this.musicVolume = 0.55;
@@ -247,6 +248,7 @@ export class SoundEngine {
   _teardownClosedContext() {
     this._stopSequencer();
     this._resetTimestamps();
+    this._suspendedForBackground = false;
     this.ctx = null;
     this.masterGain = null;
     this.sfxGain = null;
@@ -285,6 +287,7 @@ export class SoundEngine {
   }
 
   unlock() {
+    this._suspendedForBackground = false;
     if (this.ctx) {
       if (this.ctx.state === 'closed') {
         this._teardownClosedContext();
@@ -433,6 +436,22 @@ export class SoundEngine {
     this._applyGains();
   }
 
+  setBackgrounded(hidden) {
+    const isHidden = Boolean(hidden);
+    if (!this.ctx || this.ctx.state === 'closed' || this._isOfflineContext()) return;
+    if (isHidden) {
+      if (this.ctx.state === 'running' && typeof this.ctx.suspend === 'function') {
+        this._suspendedForBackground = true;
+        this.ctx.suspend().catch(() => {});
+      }
+    } else if (this._suspendedForBackground) {
+      this._suspendedForBackground = false;
+      if (typeof this.ctx.resume === 'function') {
+        this.ctx.resume().catch(() => {});
+      }
+    }
+  }
+
   setMuted(muted) {
     this.muted = Boolean(muted);
     this._applyGains();
@@ -462,6 +481,7 @@ export class SoundEngine {
     const safePeak = Math.max(0.0002, Math.min(0.85, Number(gainPeak) || 0.05));
     const f0 = Math.max(22, Number(freqStart) || 220);
     const f1 = Math.max(22, Number(freqEnd) || f0);
+    if (!Number.isFinite(this.ctx.currentTime)) return;
     const t0 = this.ctx.currentTime + safeDelay;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
@@ -489,6 +509,7 @@ export class SoundEngine {
     const safeDelay = Math.max(0, Number(delay) || 0);
     const safePeak = Math.max(0.0002, Math.min(0.85, Number(gainPeak) || 0.05));
     const f0 = Math.max(40, Math.min(18000, Number(freq) || 1200));
+    if (!Number.isFinite(this.ctx.currentTime)) return;
     const t0 = this.ctx.currentTime + safeDelay;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
