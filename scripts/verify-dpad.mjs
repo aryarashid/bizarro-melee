@@ -2285,7 +2285,8 @@ async function runControllerScreenBrowserChecks(openFrame, gameUrl) {
     const s = await openFrame();
     await s.frame.locator('#btn-controller-open').click();
     const row = (label) => s.frame.locator('#ctrl-rebind-list button', { hasText: label });
-    const rowKey = async (label) => (await row(label).locator('kbd').textContent()).trim();
+    // Rows read "<key> / B<pad button>"; compare the keyboard key only.
+    const rowKey = async (label) => (await row(label).locator('kbd').textContent()).split(' / ')[0].trim();
     const saved = async () => JSON.parse(await s.frame.evaluate((k) => localStorage.getItem(k), CTRL_KEY) || 'null');
     const owners = (binds, code) => Object.entries(binds).filter(([, codes]) => (codes || []).includes(code)).map(([a]) => a);
 
