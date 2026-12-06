@@ -2216,14 +2216,14 @@ body[data-layout="portrait"] .results-card-podium {
   body[data-layout="portrait"] .hud-card,
   body[data-layout="portrait"] .hud-fighters[data-count="3"] .hud-card,
   body[data-layout="portrait"] .hud-fighters[data-count="4"] .hud-card {
-    padding: 4px 6px;
-    gap: 5px;
+    padding: 4px 5px;
+    gap: 4px;
   }
   body[data-layout="portrait"] .hud-card canvas,
   body[data-layout="portrait"] .hud-fighters[data-count="3"] .hud-card canvas,
   body[data-layout="portrait"] .hud-fighters[data-count="4"] .hud-card canvas {
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
   }
   body[data-layout="portrait"] .hud-card-name,
   body[data-layout="portrait"] .hud-fighters[data-count="3"] .hud-card-name,
@@ -2233,7 +2233,10 @@ body[data-layout="portrait"] .results-card-podium {
   body[data-layout="portrait"] .hud-pct,
   body[data-layout="portrait"] .hud-fighters[data-count="3"] .hud-pct,
   body[data-layout="portrait"] .hud-fighters[data-count="4"] .hud-pct {
-    font-size: 1.12rem;
+    font-size: 1.04rem;
+  }
+  body[data-layout="portrait"] .hud-stocks {
+    gap: 2px;
   }
   body[data-layout="portrait"] .stock-pip {
     width: 8px;
@@ -2255,7 +2258,20 @@ body[data-layout="portrait"] .results-card-podium {
   body[data-layout="portrait"] .hud-vs-splash .vs-badge { font-size: 1.35rem; }
   body[data-layout="portrait"] .hud-vs-splash .vs-name { font-size: 0.66rem; }
   body[data-layout="portrait"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash {
-    top: 43%;
+    top: 40%;
+    padding: 4px 8px;
+    gap: 6px;
+    border-radius: 12px;
+  }
+  body[data-layout="portrait"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-side { gap: 2px; }
+  body[data-layout="portrait"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-side canvas { width: 34px; height: 34px; }
+  body[data-layout="portrait"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-badge { font-size: min(1.2rem, 20px); }
+  body[data-layout="portrait"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-name {
+    font-size: min(0.66rem, 12px);
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 /* Compact 320px portrait screens: prevent left touch stick from overlapping right button cluster

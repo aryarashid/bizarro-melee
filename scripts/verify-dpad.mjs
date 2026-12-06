@@ -5659,7 +5659,7 @@ async function runBrowserProof() {
         if (m) {
           m.status = 'playing';
           m.introTimer = 0;
-          for (const f of m.fighters) { f.percent = 199; f.stocks = 5; }
+          for (const f of m.fighters) { f.percent = 999; f.stocks = 5; }
         }
       });
       await p320.page.waitForTimeout(120);
@@ -5672,11 +5672,11 @@ async function runBrowserProof() {
       assert.equal(pips320.length, 2, `Expected 2 HUD cards on 320x568 2P: ${JSON.stringify(pips320)}`);
       for (const c of pips320) {
         assert.equal(c.count, 5, `Expected 5 stock pips on card ${c.idx}: ${JSON.stringify(c)}`);
-        assert.equal(c.pct, '199%', `Expected 199% on card ${c.idx}: ${JSON.stringify(c)}`);
+        assert.equal(c.pct, '999%', `Expected 999% on card ${c.idx}: ${JSON.stringify(c)}`);
         assert.equal(c.clipped, 0, `Stock pips clipped on 320x568 2P card ${c.idx} at ${c.pct}: ${JSON.stringify(c)}`);
       }
 
-      // 4P VS splash on 320x568 portrait clears .hud-top and #hud-fighters, and all 4 cards fit 5 stock pips at 199%
+      // 4P VS splash on 320x568 portrait clears .hud-top and #hud-fighters, and all 4 cards fit 5 stock pips at 999%
       await p320.frame.evaluate(() => window.__BIZARRO_MELEE__.openScreen('css'));
       await p320.page.waitForTimeout(80);
       await p320.frame.selectOption('#sel-stocks', '5');
@@ -5688,7 +5688,7 @@ async function runBrowserProof() {
         if (m) {
           m.status = 'intro';
           m.introTimer = 90;
-          for (const f of m.fighters) { f.percent = 199; f.stocks = 5; }
+          for (const f of m.fighters) { f.percent = 999; f.stocks = 5; }
         }
       });
       await p320.frame.waitForFunction(() => {
@@ -5712,7 +5712,7 @@ async function runBrowserProof() {
       assert.equal(vs4p320.cards.length, 4, `Expected 4 HUD cards on 320x568 4P: ${JSON.stringify(vs4p320)}`);
       for (const c of vs4p320.cards) {
         assert.equal(c.count, 5, `Expected 5 stock pips on 4P card ${c.idx}: ${JSON.stringify(c)}`);
-        assert.equal(c.pct, '199%', `Expected 199% on 4P card ${c.idx}: ${JSON.stringify(c)}`);
+        assert.equal(c.pct, '999%', `Expected 999% on 4P card ${c.idx}: ${JSON.stringify(c)}`);
         assert.equal(c.clipped, 0, `Stock pips clipped on 320x568 4P card ${c.idx} at ${c.pct}: ${JSON.stringify(c)}`);
       }
       assert.ok(vs4p320.spT >= vs4p320.topB - 1 && vs4p320.spB <= vs4p320.fightersT + 1,
@@ -5749,11 +5749,17 @@ async function runBrowserProof() {
       assert.ok(vsTrain320.spT >= vsTrain320.barB - 1 && vsTrain320.spB <= vsTrain320.fightersT + 1,
         `320x568 Training VS splash overlapped HUD: ${JSON.stringify(vsTrain320)}`);
 
-      // Home-Run Derby VS splash on 320x568 portrait at 200% text scaling clears visible #hud-homerun & #hud-fighters
+      // Home-Run Derby VS splash on 320x568 portrait at 200% text scaling with Slush Shovelers clears #hud-homerun & #hud-fighters
       await p320.frame.evaluate(() => {
         document.documentElement.style.fontSize = '200%';
-        window.__BIZARRO_MELEE__.startMode('homerun', 'homerun');
+        window.__BIZARRO_MELEE__.openScreen('title');
       });
+      await p320.page.waitForTimeout(80);
+      await p320.frame.click('#btn-homerun');
+      await p320.page.waitForTimeout(100);
+      await p320.frame.locator('#css-grid button[data-id="slush-shovelers"], #css-grid .css-tile:has-text("Slush")').first().click();
+      await p320.page.waitForTimeout(80);
+      await p320.frame.click('#btn-css-start');
       await p320.page.waitForTimeout(180);
       await p320.frame.evaluate(() => {
         const m = window.__BIZARRO_MELEE__.getMatch();
@@ -5815,7 +5821,7 @@ async function runBrowserProof() {
       assert.equal(landRulesPan, 'pan-x', `Landscape phone #css-rules-bar must support touch-action: pan-x, got "${landRulesPan}"`);
       await cssLand.ctx.close();
 
-      console.log(`PASS: B11 live QA regressions verified (320x568 5-stock 199% 0 clipped pips; 4P/Training VS splash clear; Bio toggle centered & Close ${bioCloseH}px; Controller dark selects >= ${Math.min(...ctrlSelects.map((s) => s.contrast))}:1 & focus clear)`);
+      console.log(`PASS: B11 live QA regressions verified (320x568 2P/4P 5-stock 999% 0 clipped pips; 4P/Training/Home-Run-200% VS splash clear; Bio toggle centered & Close ${bioCloseH}px; Controller dark selects >= ${Math.min(...ctrlSelects.map((s) => s.contrast))}:1 & focus clear)`);
     }
 
     assert.equal(externalRequests.length, 0, `Unexpected external network requests: ${externalRequests.join(', ')}`);
