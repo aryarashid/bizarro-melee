@@ -5647,22 +5647,27 @@ async function runBrowserProof() {
       await p320.frame.click('#btn-controller-back');
       await p320.page.waitForTimeout(80);
 
-      // 2P 5-stock match at 199% on 320x568: zero clipped stock pips
+      // 2P 5-stock match at 999% on 320x568: zero clipped stock pips
       await p320.frame.click('#btn-vs-mode');
-      await p320.page.waitForTimeout(100);
+      await p320.frame.waitForSelector('#sel-stocks', { state: 'visible', timeout: 5000 });
       await p320.frame.selectOption('#sel-stocks', '5');
       await p320.frame.selectOption('#sel-player-count', '2');
       await p320.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('vs-stock', 'arguefield'));
-      await p320.page.waitForTimeout(300);
+      await p320.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getMatch()?.fighters?.length === 2, { timeout: 5000 });
       await p320.frame.evaluate(() => {
         const m = window.__BIZARRO_MELEE__.getMatch();
         if (m) {
-          m.status = 'playing';
-          m.introTimer = 0;
+          m.status = 'intro';
+          m.introTimer = 90;
           for (const f of m.fighters) { f.percent = 999; f.stocks = 5; }
         }
       });
-      await p320.page.waitForTimeout(120);
+      await p320.frame.waitForFunction(() => {
+        const cards = [...document.querySelectorAll('#hud-fighters .hud-card')];
+        return cards.length === 2 && cards.every((c) =>
+          c.querySelector('.hud-pct')?.textContent?.trim() === '999%'
+          && c.querySelectorAll('.stock-pip:not([hidden])').length === 5);
+      }, { timeout: 5000 });
       const pips320 = await p320.frame.evaluate(() => [...document.querySelectorAll('#hud-fighters .hud-card')].map((card, idx) => {
         const metaR = card.querySelector('.hud-card-meta').getBoundingClientRect();
         const pips = [...card.querySelectorAll('.stock-pip:not([hidden])')].map((p) => p.getBoundingClientRect());
@@ -5678,11 +5683,11 @@ async function runBrowserProof() {
 
       // 4P VS splash on 320x568 portrait clears .hud-top and #hud-fighters, and all 4 cards fit 5 stock pips at 999%
       await p320.frame.evaluate(() => window.__BIZARRO_MELEE__.openScreen('css'));
-      await p320.page.waitForTimeout(80);
+      await p320.frame.waitForSelector('#sel-player-count', { state: 'visible', timeout: 5000 });
       await p320.frame.selectOption('#sel-stocks', '5');
       await p320.frame.selectOption('#sel-player-count', '4');
       await p320.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('vs-stock', 'arguefield'));
-      await p320.page.waitForTimeout(180);
+      await p320.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getMatch()?.fighters?.length === 4, { timeout: 5000 });
       await p320.frame.evaluate(() => {
         const m = window.__BIZARRO_MELEE__.getMatch();
         if (m) {
@@ -5693,10 +5698,12 @@ async function runBrowserProof() {
       });
       await p320.frame.waitForFunction(() => {
         const sp = document.getElementById('hud-vs-splash');
+        const cards = [...document.querySelectorAll('#hud-fighters .hud-card')];
         return sp && !sp.hidden && sp.getBoundingClientRect().height > 0
-          && document.querySelectorAll('#hud-fighters .hud-card').length === 4;
-      }, { timeout: 3000 });
-      await p320.page.waitForTimeout(80);
+          && cards.length === 4 && cards.every((c) =>
+            c.querySelector('.hud-pct')?.textContent?.trim() === '999%'
+            && c.querySelectorAll('.stock-pip:not([hidden])').length === 5);
+      }, { timeout: 5000 });
       const vs4p320 = await p320.frame.evaluate(() => {
         const sp = document.getElementById('hud-vs-splash').getBoundingClientRect();
         const top = document.querySelector('.hud-top').getBoundingClientRect();
@@ -5720,7 +5727,7 @@ async function runBrowserProof() {
 
       // Training Lab VS splash on 320x568 portrait clears visible #hud-training-bar and #hud-fighters
       await p320.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('training', 'arguefield'));
-      await p320.page.waitForTimeout(180);
+      await p320.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getMatch()?.mode === 'training', { timeout: 5000 });
       await p320.frame.evaluate(() => {
         const m = window.__BIZARRO_MELEE__.getMatch();
         if (m) { m.status = 'intro'; m.introTimer = 90; }
@@ -5730,7 +5737,7 @@ async function runBrowserProof() {
         const bar = document.getElementById('hud-training-bar');
         return sp && !sp.hidden && sp.getBoundingClientRect().height > 0
           && bar && !bar.hidden && bar.getBoundingClientRect().height > 0;
-      }, { timeout: 3000 });
+      }, { timeout: 5000 });
       const vsTrain320 = await p320.frame.evaluate(() => {
         const sp = document.getElementById('hud-vs-splash').getBoundingClientRect();
         const barEl = document.getElementById('hud-training-bar');
@@ -5760,7 +5767,7 @@ async function runBrowserProof() {
       await p320.frame.locator('#css-grid button[data-id="slush-shovelers"], #css-grid .css-tile:has-text("Slush")').first().click();
       await p320.page.waitForTimeout(80);
       await p320.frame.click('#btn-css-start');
-      await p320.page.waitForTimeout(180);
+      await p320.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getMatch()?.mode === 'homerun', { timeout: 5000 });
       await p320.frame.evaluate(() => {
         const m = window.__BIZARRO_MELEE__.getMatch();
         if (m) { m.status = 'intro'; m.introTimer = 90; }
@@ -5770,7 +5777,7 @@ async function runBrowserProof() {
         const hr = document.getElementById('hud-homerun');
         return sp && !sp.hidden && sp.getBoundingClientRect().height > 0
           && hr && !hr.hidden && hr.getBoundingClientRect().height > 0;
-      }, { timeout: 3000 });
+      }, { timeout: 5000 });
       const vsHr320 = await p320.frame.evaluate(() => {
         const sp = document.getElementById('hud-vs-splash').getBoundingClientRect();
         const hrEl = document.getElementById('hud-homerun');
