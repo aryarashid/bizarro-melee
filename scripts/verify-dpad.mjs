@@ -2751,7 +2751,7 @@ async function runWave6BrowserChecks(openFrame) {
       m.fighters[1].percent = 77;
       m.fighters[0].metalFrames = 300;
     });
-    await tr.page.waitForTimeout(100);
+    await tr.frame.waitForFunction(() => !document.querySelector('#hud-fighters .hud-card .hud-buffs')?.hidden, null, { timeout: 3000 });
     const buffBeforeReset = await tr.frame.evaluate(() => {
       const el = document.querySelector('#hud-fighters .hud-card .hud-buffs');
       return { hidden: el?.hidden, text: el?.textContent || '' };
@@ -2760,7 +2760,7 @@ async function runWave6BrowserChecks(openFrame) {
     assert.ok(buffBeforeReset.text.includes('METAL'), `Expected METAL pill before Reset Pos, got "${buffBeforeReset.text}"`);
     // Click HUD Reset Pos
     await tr.frame.locator('#btn-hud-reset').click();
-    await tr.page.waitForTimeout(180);
+    await tr.frame.waitForFunction(() => document.querySelector('#hud-fighters .hud-card .hud-buffs')?.hidden === true, null, { timeout: 3000 });
     const afterHudReset = await tr.frame.evaluate(() => {
       const m = window.__BIZARRO_MELEE__.getMatch();
       const buffEl = document.querySelector('#hud-fighters .hud-card .hud-buffs');
