@@ -3139,29 +3139,39 @@ async function runBrowserProof() {
       });
       const origGet = navigator.getGamepads?.bind(navigator);
       Object.defineProperty(navigator, 'getGamepads', { value: () => [mkPad()], configurable: true });
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const waitFrames = (n = 2) => new Promise((r) => {
+        let left = n;
+        const step = () => (--left <= 0 ? r() : requestAnimationFrame(step));
+        requestAnimationFrame(step);
+      });
+      const waitUntil = async (fn, ms = 1500) => {
+        const end = performance.now() + ms;
+        while (!fn() && performance.now() < end) await waitFrames(1);
+      };
       try {
         // Reset title focus after installing mock so any physical hardware gamepad on the host machine doesn't pre-shift focus
         window.__BIZARRO_MELEE__.openScreen('title');
         // Connecting a gamepad immediately highlights default (Quick Fight); first D-pad Right (15) moves to VS Mode
-        await wait(120);
+        await waitUntil(() => document.querySelector('.pad-focus')?.id === 'btn-quick-fight');
         const firstFocus = document.querySelector('.pad-focus')?.id || '';
-        state.pressed = [15]; await wait(120); state.pressed = []; await wait(90);
+        state.pressed = [15]; await waitUntil(() => document.querySelector('.pad-focus')?.id === 'btn-vs-mode'); state.pressed = []; await waitFrames(2);
         const secondFocus = document.querySelector('.pad-focus')?.id || '';
         const hintVisible = !document.getElementById('pad-hint-bar')?.hidden;
         // Press A (0) on VS Mode -> must enter CSS
-        state.pressed = [0]; await wait(150); state.pressed = []; await wait(120);
+        state.pressed = [0]; await waitUntil(() => window.__BIZARRO_MELEE__.getState().screen === 'css'); state.pressed = []; await waitFrames(2);
         const cssScreen = window.__BIZARRO_MELEE__.getState().screen;
         // Press B (1) on CSS -> must return cleanly to Title
-        state.pressed = [1]; await wait(120); state.pressed = []; await wait(90);
+        state.pressed = [1]; await waitUntil(() => window.__BIZARRO_MELEE__.getState().screen === 'title'); state.pressed = []; await waitFrames(2);
         const backScreen = window.__BIZARRO_MELEE__.getState().screen;
-        // [F1] Hold Start (9) on Title for 150ms -> must launch Quick Fight and NOT immediately pause!
-        state.pressed = [9]; await wait(180);
+        // [F1] Hold Start (9) on Title -> must launch Quick Fight and NOT immediately pause!
+        state.pressed = [9];
+        await waitUntil(() => window.__BIZARRO_MELEE__.getState().screen === 'match');
+        await waitFrames(4);
         const launchScreenWhileStartHeld = window.__BIZARRO_MELEE__.getState().screen;
         const launchStatusWhileStartHeld = window.__BIZARRO_MELEE__.getMatch()?.status || '';
-        state.pressed = []; await wait(80);
+        state.pressed = []; await waitFrames(2);
         window.__BIZARRO_MELEE__.openScreen('title');
-        await wait(60);
+        await waitFrames(2);
         return {
           nativeGetGamepads,
           nativeAccessible,
