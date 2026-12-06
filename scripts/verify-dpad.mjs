@@ -4806,7 +4806,7 @@ async function runBrowserProof() {
     // C. Denied localStorage still plays
     const noStore = await openFrame({}, true, false);
     await noStore.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
-    await noStore.page.waitForTimeout(600);
+    await noStore.frame.waitForFunction(() => (window.__BIZARRO_MELEE__.getMatch()?.frame || 0) > 5, null, { timeout: 5000 });
     assert.ok((await noStore.frame.evaluate(() => window.__BIZARRO_MELEE__.getMatch()?.frame || 0)) > 5);
     await noStore.ctx.close();
     console.log('PASS: Storage-denied sandbox plays cleanly');
@@ -4814,7 +4814,7 @@ async function runBrowserProof() {
     // D. Legacy opaque-origin sandbox (sandbox="allow-scripts") still plays
     const leg = await openFrame({}, false, true);
     await leg.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
-    await leg.page.waitForTimeout(600);
+    await leg.frame.waitForFunction(() => (window.__BIZARRO_MELEE__.getMatch()?.frame || 0) > 5, null, { timeout: 5000 });
     assert.ok((await leg.frame.evaluate(() => window.__BIZARRO_MELEE__.getMatch()?.frame || 0)) > 5);
     await leg.ctx.close();
     console.log('PASS: Strict legacy opaque-origin sandbox plays cleanly');
