@@ -839,6 +839,7 @@ function syncCssSelection() {
     const altBtn = document.createElement('button');
     altBtn.type = 'button';
     altBtn.textContent = `Alt ${p.paletteIndex + 1}/4`;
+    altBtn.setAttribute('aria-label', `P${p.port + 1} Alt ${p.paletteIndex + 1}/4 palette`);
     altBtn.addEventListener('click', () => {
       sound.playUi('move');
       p.paletteIndex = (p.paletteIndex + 1) % def.palettes.length;
@@ -858,6 +859,7 @@ function syncCssSelection() {
       teamBtn.type = 'button';
       teamBtn.className = `team-btn team-${team}`;
       teamBtn.textContent = `${team.toUpperCase()} TEAM`;
+      teamBtn.setAttribute('aria-label', `P${p.port + 1} ${team.toUpperCase()} TEAM`);
       teamBtn.addEventListener('click', () => {
         sound.playUi('move');
         p.team = TEAM_ORDER[(TEAM_ORDER.indexOf(p.team || 'red') + 1) % TEAM_ORDER.length];
@@ -870,6 +872,7 @@ function syncCssSelection() {
       const cpuBtn = document.createElement('button');
       cpuBtn.type = 'button';
       cpuBtn.textContent = p.isCpu ? `Human P${p.port + 1}` : 'CPU';
+      cpuBtn.setAttribute('aria-label', p.isCpu ? `Switch to Human P${p.port + 1}` : `Switch P${p.port + 1} to CPU`);
       cpuBtn.addEventListener('click', () => {
         sound.playUi('move');
         p.isCpu = !p.isCpu;
@@ -1493,7 +1496,7 @@ function updateMatchHud(match) {
       ref.shake = (app.shakeEnabled && !reducedMotion)
         ? Math.min(22, Math.max(6, Math.round(5 + dmgDelta * 0.85)))
         : 0;
-      ref.pctFlash = 4;
+      ref.pctFlash = (app.flashEnabled && !reducedMotion) ? 4 : 0;
     }
     ref.lastPct = pct;
 
@@ -2276,8 +2279,9 @@ function nudgeRangeInput(inp, delta) {
 function updatePadHintBar(connected, padName = '', padCount = 0) {
   const bar = $('pad-hint-bar');
   if (!bar) return;
-  const show = connected && app.screen !== 'match';
+  const show = Boolean(connected && app.screen !== 'match');
   bar.hidden = !show;
+  document.body.dataset.padHint = show ? '1' : '0';
   if (!show) return;
   const hints = {
     title: 'Stick / D-Pad: Move  •  A: Select  •  Start: Quick Fight',
@@ -3748,10 +3752,12 @@ function tickSimulation() {
       openResults(app.match);
     }
   } else if (app.attractMatch && app.screen !== 'match' && app.screen !== 'pause' && app.screen !== 'results' && !isMatchOverlayScreen()) {
-    const inputs = app.attractMatch.fighters.map((f) => computeCpuInput(app.attractMatch, f));
-    stepMatch(app.attractMatch, inputs);
-    renderer3d.ingestEvents(app.attractMatch.events, app.attractMatch);
-    if (app.attractMatch.frame > 1800) startAttractMatch();
+    if (!isReducedMotion()) {
+      const inputs = app.attractMatch.fighters.map((f) => computeCpuInput(app.attractMatch, f));
+      stepMatch(app.attractMatch, inputs);
+      renderer3d.ingestEvents(app.attractMatch.events, app.attractMatch);
+      if (app.attractMatch.frame > 1800) startAttractMatch();
+    }
   }
 }
 
@@ -3840,6 +3846,7 @@ async function boot() {
       hitboxesShown: hitboxesShown(),
       gfx: renderer3d.isActive() ? '3d' : '2d',
       resultsLockMs: resultsInputLocked() ? app.resultsInputLockUntil - performance.now() : 0,
+      attractFrame: app.attractMatch?.frame ?? 0,
     }),
     getMatch: () => app.match,
     // Screen-space box (CSS px) of each live fighter, feet to head, from the active camera.
