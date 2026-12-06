@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0d0a1f">
   <title>Bizarro Melee</title>
   <meta name="description" content="Free browser platform fighter with Melee-style physics: 28 parody fighters, 29 stages, 24 items, VS for up to 4 players, Classic Arcade, Break the Targets, Home-Run Derby and Multi-Man Brawl. Keyboard, controller and touch.">
@@ -25,6 +26,35 @@
   <meta name="twitter:description" content="Free browser platform fighter with Melee-style physics. 28 parody fighters, 29 stages, up to 4 players.">
   <meta name="twitter:image" content="https://bizarro-melee.vercel.app/assets/stages/stage_thumbs.jpg">
   <meta name="twitter:image:alt" content="Grid of 29 Bizarro Melee stage thumbnails">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "VideoGame",
+    "name": "Bizarro Melee",
+    "description": "Free browser platform fighter with Melee-style physics: 28 parody fighters, 29 stages, 24 items, VS for up to 4 players, Classic Arcade, Break the Targets, Home-Run Derby and Multi-Man Brawl. Keyboard, controller and touch.",
+    "url": "https://bizarro-melee.vercel.app/",
+    "image": "https://bizarro-melee.vercel.app/assets/stages/stage_thumbs.jpg",
+    "genre": ["Fighting", "Platform Fighter", "Arcade"],
+    "gamePlatform": "Web Browser",
+    "applicationCategory": "Game",
+    "operatingSystem": "Any",
+    "playMode": ["SinglePlayer", "MultiPlayer"],
+    "numberOfPlayers": {
+      "@type": "QuantitativeValue",
+      "minValue": 1,
+      "maxValue": 4
+    },
+    "inLanguage": "en",
+    "isAccessibleForFree": true,
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD",
+      "availability": "https://schema.org/InStock"
+    },
+    "sameAs": "https://github.com/aryarashid/bizarro-melee"
+  }
+  </script>
   <link rel="stylesheet" href="css/game.css">
 </head>
 <body data-screen="title" data-layout="landscape" data-gfx="3d">
