@@ -562,6 +562,8 @@ html, body {
 .css-bio-close { display: none; }
 .css-bio-panel.bio-open .css-bio-close {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   align-self: flex-start;
   flex-shrink: 0;
   white-space: nowrap;
@@ -1288,6 +1290,17 @@ html, body {
   min-width: 0;
   max-width: 100%;
 }
+.setting-row select {
+  background: #141230;
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-family: var(--font-ui);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color-scheme: dark;
+}
 .setting-check { justify-content: flex-start; cursor: pointer; }
 .controls-box {
   background: rgba(0, 0, 0, 0.25);
@@ -1612,7 +1625,11 @@ body[data-mode="training"] .hud-tech-feed {
   .css-pick-banner > * { flex-shrink: 0; }
   .port-tab { padding: 3px 8px; font-size: 0.74rem; }
   #btn-css-bio-toggle { margin-left: auto; white-space: nowrap; }
-  .css-bio-toggle { display: inline-flex; }
+  .css-bio-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
   .css-bio-toggle[aria-expanded="true"] {
     border-color: var(--accent);
     background: rgba(56, 245, 255, 0.22);
@@ -1737,7 +1754,7 @@ body[data-mode="training"] .hud-tech-feed {
   .css-header { flex-wrap: nowrap; gap: 8px; }
   .css-header > .btn, .mode-badge, .rule-chip, #btn-random-all { flex-shrink: 0; }
   .css-mode-group { flex: 1 1 auto; min-width: 0; flex-wrap: nowrap; gap: 8px; }
-  .rules-bar { flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .rules-bar { flex-wrap: nowrap; min-width: 0; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
   .rules-bar::-webkit-scrollbar { display: none; }
   #btn-css-start { white-space: nowrap; padding: 8px 14px; }
   .css-left { gap: 6px; }
@@ -1773,7 +1790,7 @@ body[data-mode="training"] .hud-tech-feed {
   .title-actions .btn-lg { padding: 10px 12px; font-size: 0.88rem; }
   .title-footer-actions { gap: 6px; }
   .title-footer-actions .btn-sm { padding: 6px 9px; font-size: 0.72rem; }
-  .setting-row:not(.setting-check) { flex-direction: column; align-items: stretch; gap: 4px; }
+  .setting-row:not(.setting-check) { flex-direction: column; align-items: stretch; gap: 8px; }
   .setting-row select,
   .setting-row input[type="range"] { width: 100%; }
   #screen-controller .modal-head h2 { font-size: 0.95rem; text-align: center; }
@@ -2185,6 +2202,78 @@ body[data-layout="portrait"] .results-card-podium {
     font-size: 0.76rem;
   }
 }
+/* Narrow portrait phones (<= 380px, e.g. 320x568): keep 2P/4P HUD cards compact so all
+   4-5 stock pips and 3-digit percentages stay visible without horizontal clipping. */
+@media (max-width: 400px) {
+  body[data-layout="portrait"] .hud-stocks { gap: 3px; }
+  body[data-layout="portrait"] .stock-pip {
+    width: 9px;
+    height: 9px;
+    border-width: 1px;
+  }
+}
+@media (max-width: 380px) {
+  body[data-layout="portrait"] .hud-card,
+  body[data-layout="portrait"] .hud-fighters[data-count="3"] .hud-card,
+  body[data-layout="portrait"] .hud-fighters[data-count="4"] .hud-card {
+    padding: 4px 5px;
+    gap: 4px;
+  }
+  body[data-layout="portrait"] .hud-card canvas,
+  body[data-layout="portrait"] .hud-fighters[data-count="3"] .hud-card canvas,
+  body[data-layout="portrait"] .hud-fighters[data-count="4"] .hud-card canvas {
+    width: 26px;
+    height: 26px;
+  }
+  body[data-layout="portrait"] .hud-card-name,
+  body[data-layout="portrait"] .hud-fighters[data-count="3"] .hud-card-name,
+  body[data-layout="portrait"] .hud-fighters[data-count="4"] .hud-card-name {
+    font-size: 0.66rem;
+  }
+  body[data-layout="portrait"] .hud-pct,
+  body[data-layout="portrait"] .hud-fighters[data-count="3"] .hud-pct,
+  body[data-layout="portrait"] .hud-fighters[data-count="4"] .hud-pct {
+    font-size: 1.04rem;
+  }
+  body[data-layout="portrait"] .hud-stocks {
+    gap: 2px;
+  }
+  body[data-layout="portrait"] .stock-pip {
+    width: 8px;
+    height: 8px;
+  }
+}
+/* Short portrait screens (e.g. 320x568, 360x640): lift the intro VS splash into the upper arena
+   so it stays cleanly separated from 4P HUD cards above the touch controls. */
+@media (min-height: 441px) and (max-height: 680px) {
+  body[data-layout="portrait"] .hud-vs-splash {
+    top: 28%;
+    padding: 7px 10px;
+    gap: 6px;
+    border-radius: 14px;
+  }
+  body[data-layout="portrait"] .hud-vs-splash .vs-side { gap: 3px; }
+  body[data-layout="portrait"] .hud-vs-splash .vs-side canvas { width: 44px; height: 44px; }
+  body[data-layout="portrait"] .hud-vs-splash .vs-rivals-row .vs-mini-canvas { width: 34px; height: 34px; }
+  body[data-layout="portrait"] .hud-vs-splash .vs-badge { font-size: 1.35rem; }
+  body[data-layout="portrait"] .hud-vs-splash .vs-name { font-size: 0.66rem; }
+  body[data-layout="portrait"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash {
+    top: 40%;
+    padding: 4px 8px;
+    gap: 6px;
+    border-radius: 12px;
+  }
+  body[data-layout="portrait"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-side { gap: 2px; }
+  body[data-layout="portrait"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-side canvas { width: 34px; height: 34px; }
+  body[data-layout="portrait"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-badge { font-size: min(1.2rem, 20px); }
+  body[data-layout="portrait"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-name {
+    font-size: min(0.66rem, 12px);
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
 /* Compact 320px portrait screens: prevent left touch stick from overlapping right button cluster
    while preserving >= 44px touch targets, and keep Controller rebind buttons single-column. */
 @media (max-width: 359px) {
@@ -2474,7 +2563,8 @@ body[data-touch="1"][data-mode="training"] .hud-tech-feed {
     min-width: 44px;
     min-height: 44px;
   }
-  #btn-css-bio-toggle {
+  #btn-css-bio-toggle,
+  #btn-css-bio-close {
     min-height: 44px;
   }
   .css-bio-panel.bio-open {

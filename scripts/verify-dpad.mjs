@@ -5593,6 +5593,244 @@ async function runBrowserProof() {
       console.log(`PASS: B10 live web QA regressions verified (favicon/manifest/support/privacy packaged & linked; 7/7 touch buttons >= ${Math.min(minDark, minBright)}:1 dark & bright; Title/Settings/Pause touch targets >= 44px)`);
     }
 
+    // B11. Live production QA follow-up regressions:
+    //      1) 320x568 portrait 2P 5-stock HUD keeps all stock pips inside .hud-card-meta even at 199%.
+    //      2) 320x568 short-portrait 4P & Training intro #hud-vs-splash stays clear of top bar & #hud-fighters.
+    //      3) Mobile CSS #btn-css-bio-toggle centers text inside its flex box, #btn-css-bio-close >= 44px on touch,
+    //         and landscape phone .rules-bar allows horizontal touch panning (touch-action: pan-x).
+    //      4) Controller Config .setting-row select uses dark-themed styling (>= 4.5:1) and clears its label's
+    //         focus ring on narrow mobile (320x568).
+    {
+      // 1 & 2 & 4 on 320x568 portrait touch
+      const p320 = await openFrame({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true });
+
+      // Controller Config selects: dark styling + focus clearance above select
+      await p320.frame.click('#btn-controller-open');
+      await p320.page.waitForTimeout(120);
+      const ctrlSelects = await p320.frame.evaluate(() => {
+        const parse = (s) => {
+          const m = s.match(/rgba?\(([^)]+)\)/);
+          if (!m) return [0, 0, 0];
+          return m[1].split(/[,\s/]+/).filter(Boolean).slice(0, 3).map(Number);
+        };
+        const lum = ([r, g, b]) => {
+          const f = (c) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const ratio = (a, b) => {
+          const l1 = lum(a), l2 = lum(b);
+          return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+        };
+        return ['#sel-pad-profile', '#sel-cstick-mode'].map((sel) => {
+          const el = document.querySelector(sel);
+          const row = el.closest('.setting-row');
+          const lbl = row.querySelector('span');
+          const st = getComputedStyle(el);
+          const bg = parse(st.backgroundColor);
+          const fg = parse(st.color);
+          return {
+            id: el.id,
+            bg: st.backgroundColor,
+            bgLum: Math.round(lum(bg) * 1000) / 1000,
+            contrast: ratio(fg, bg),
+            gapPx: Math.round(el.getBoundingClientRect().top - lbl.getBoundingClientRect().bottom),
+            h: Math.round(el.getBoundingClientRect().height),
+          };
+        });
+      });
+      for (const s of ctrlSelects) {
+        assert.ok(s.bgLum < 0.08, `Controller select ${s.id} must use dark background, got ${JSON.stringify(s)}`);
+        assert.ok(s.contrast >= 4.5, `Controller select ${s.id} contrast < 4.5:1: ${JSON.stringify(s)}`);
+        assert.ok(s.gapPx >= 6, `Controller select ${s.id} focus ring collides with label (gap=${s.gapPx}px)`);
+        assert.ok(s.h >= 44, `Controller select ${s.id} touch height < 44px: ${s.h}`);
+      }
+      await p320.frame.click('#btn-controller-back');
+      await p320.page.waitForTimeout(80);
+
+      // 2P 5-stock match at 999% on 320x568: zero clipped stock pips
+      await p320.frame.click('#btn-vs-mode');
+      await p320.frame.waitForSelector('#sel-stocks', { state: 'visible', timeout: 5000 });
+      await p320.frame.selectOption('#sel-stocks', '5');
+      await p320.frame.selectOption('#sel-player-count', '2');
+      await p320.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('vs-stock', 'arguefield'));
+      await p320.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getMatch()?.fighters?.length === 2, { timeout: 5000 });
+      await p320.frame.evaluate(() => {
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) {
+          m.status = 'intro';
+          m.introTimer = 90;
+          for (const f of m.fighters) { f.percent = 999; f.stocks = 5; }
+        }
+      });
+      await p320.frame.waitForFunction(() => {
+        const cards = [...document.querySelectorAll('#hud-fighters .hud-card')];
+        return cards.length === 2 && cards.every((c) =>
+          c.querySelector('.hud-pct')?.textContent?.trim() === '999%'
+          && c.querySelectorAll('.stock-pip:not([hidden])').length === 5);
+      }, { timeout: 5000 });
+      const pips320 = await p320.frame.evaluate(() => [...document.querySelectorAll('#hud-fighters .hud-card')].map((card, idx) => {
+        const metaR = card.querySelector('.hud-card-meta').getBoundingClientRect();
+        const pips = [...card.querySelectorAll('.stock-pip:not([hidden])')].map((p) => p.getBoundingClientRect());
+        const clipped = pips.filter((r) => r.width <= 0 || r.right > metaR.right + 0.5 || r.left < metaR.left - 0.5).length;
+        return { idx, count: pips.length, clipped, pct: card.querySelector('.hud-pct')?.textContent?.trim() };
+      }));
+      assert.equal(pips320.length, 2, `Expected 2 HUD cards on 320x568 2P: ${JSON.stringify(pips320)}`);
+      for (const c of pips320) {
+        assert.equal(c.count, 5, `Expected 5 stock pips on card ${c.idx}: ${JSON.stringify(c)}`);
+        assert.equal(c.pct, '999%', `Expected 999% on card ${c.idx}: ${JSON.stringify(c)}`);
+        assert.equal(c.clipped, 0, `Stock pips clipped on 320x568 2P card ${c.idx} at ${c.pct}: ${JSON.stringify(c)}`);
+      }
+
+      // 4P VS splash on 320x568 portrait clears .hud-top and #hud-fighters, and all 4 cards fit 5 stock pips at 999%
+      await p320.frame.evaluate(() => window.__BIZARRO_MELEE__.openScreen('css'));
+      await p320.frame.waitForSelector('#sel-player-count', { state: 'visible', timeout: 5000 });
+      await p320.frame.selectOption('#sel-stocks', '5');
+      await p320.frame.selectOption('#sel-player-count', '4');
+      await p320.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('vs-stock', 'arguefield'));
+      await p320.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getMatch()?.fighters?.length === 4, { timeout: 5000 });
+      await p320.frame.evaluate(() => {
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) {
+          m.status = 'intro';
+          m.introTimer = 90;
+          for (const f of m.fighters) { f.percent = 999; f.stocks = 5; }
+        }
+      });
+      await p320.frame.waitForFunction(() => {
+        const sp = document.getElementById('hud-vs-splash');
+        const cards = [...document.querySelectorAll('#hud-fighters .hud-card')];
+        return sp && !sp.hidden && sp.getBoundingClientRect().height > 0
+          && cards.length === 4 && cards.every((c) =>
+            c.querySelector('.hud-pct')?.textContent?.trim() === '999%'
+            && c.querySelectorAll('.stock-pip:not([hidden])').length === 5);
+      }, { timeout: 5000 });
+      const vs4p320 = await p320.frame.evaluate(() => {
+        const sp = document.getElementById('hud-vs-splash').getBoundingClientRect();
+        const top = document.querySelector('.hud-top').getBoundingClientRect();
+        const fighters = document.getElementById('hud-fighters').getBoundingClientRect();
+        const cards = [...document.querySelectorAll('#hud-fighters .hud-card')].map((card, idx) => {
+          const metaR = card.querySelector('.hud-card-meta').getBoundingClientRect();
+          const pips = [...card.querySelectorAll('.stock-pip:not([hidden])')].map((p) => p.getBoundingClientRect());
+          const clipped = pips.filter((r) => r.width <= 0 || r.right > metaR.right + 0.5 || r.left < metaR.left - 0.5).length;
+          return { idx, count: pips.length, clipped, pct: card.querySelector('.hud-pct')?.textContent?.trim() };
+        });
+        return { spT: Math.round(sp.top), spB: Math.round(sp.bottom), topB: Math.round(top.bottom), fightersT: Math.round(fighters.top), cards };
+      });
+      assert.equal(vs4p320.cards.length, 4, `Expected 4 HUD cards on 320x568 4P: ${JSON.stringify(vs4p320)}`);
+      for (const c of vs4p320.cards) {
+        assert.equal(c.count, 5, `Expected 5 stock pips on 4P card ${c.idx}: ${JSON.stringify(c)}`);
+        assert.equal(c.pct, '999%', `Expected 999% on 4P card ${c.idx}: ${JSON.stringify(c)}`);
+        assert.equal(c.clipped, 0, `Stock pips clipped on 320x568 4P card ${c.idx} at ${c.pct}: ${JSON.stringify(c)}`);
+      }
+      assert.ok(vs4p320.spT >= vs4p320.topB - 1 && vs4p320.spB <= vs4p320.fightersT + 1,
+        `320x568 4P VS splash overlapped HUD: ${JSON.stringify(vs4p320)}`);
+
+      // Training Lab VS splash on 320x568 portrait clears visible #hud-training-bar and #hud-fighters
+      await p320.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('training', 'arguefield'));
+      await p320.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getMatch()?.mode === 'training', { timeout: 5000 });
+      await p320.frame.evaluate(() => {
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'intro'; m.introTimer = 90; }
+      });
+      await p320.frame.waitForFunction(() => {
+        const sp = document.getElementById('hud-vs-splash');
+        const bar = document.getElementById('hud-training-bar');
+        return sp && !sp.hidden && sp.getBoundingClientRect().height > 0
+          && bar && !bar.hidden && bar.getBoundingClientRect().height > 0;
+      }, { timeout: 5000 });
+      const vsTrain320 = await p320.frame.evaluate(() => {
+        const sp = document.getElementById('hud-vs-splash').getBoundingClientRect();
+        const barEl = document.getElementById('hud-training-bar');
+        const bar = barEl.getBoundingClientRect();
+        const fighters = document.getElementById('hud-fighters').getBoundingClientRect();
+        return {
+          barVisible: !barEl.hidden && bar.height > 0,
+          barH: Math.round(bar.height),
+          spT: Math.round(sp.top),
+          spB: Math.round(sp.bottom),
+          barB: Math.round(bar.bottom),
+          fightersT: Math.round(fighters.top),
+        };
+      });
+      assert.ok(vsTrain320.barVisible, `Training bar must be visible on 320x568 Training check: ${JSON.stringify(vsTrain320)}`);
+      assert.ok(vsTrain320.spT >= vsTrain320.barB - 1 && vsTrain320.spB <= vsTrain320.fightersT + 1,
+        `320x568 Training VS splash overlapped HUD: ${JSON.stringify(vsTrain320)}`);
+
+      // Home-Run Derby VS splash on 320x568 portrait at 200% text scaling with Slush Shovelers clears #hud-homerun & #hud-fighters
+      await p320.frame.evaluate(() => {
+        document.documentElement.style.fontSize = '200%';
+        window.__BIZARRO_MELEE__.openScreen('title');
+      });
+      await p320.page.waitForTimeout(80);
+      await p320.frame.click('#btn-homerun');
+      await p320.page.waitForTimeout(100);
+      await p320.frame.locator('#css-grid button[data-id="slush-shovelers"], #css-grid .css-tile:has-text("Slush")').first().click();
+      await p320.page.waitForTimeout(80);
+      await p320.frame.click('#btn-css-start');
+      await p320.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getMatch()?.mode === 'homerun', { timeout: 5000 });
+      await p320.frame.evaluate(() => {
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'intro'; m.introTimer = 90; }
+      });
+      await p320.frame.waitForFunction(() => {
+        const sp = document.getElementById('hud-vs-splash');
+        const hr = document.getElementById('hud-homerun');
+        return sp && !sp.hidden && sp.getBoundingClientRect().height > 0
+          && hr && !hr.hidden && hr.getBoundingClientRect().height > 0;
+      }, { timeout: 5000 });
+      const vsHr320 = await p320.frame.evaluate(() => {
+        const sp = document.getElementById('hud-vs-splash').getBoundingClientRect();
+        const hrEl = document.getElementById('hud-homerun');
+        const hr = hrEl.getBoundingClientRect();
+        const fighters = document.getElementById('hud-fighters').getBoundingClientRect();
+        return {
+          hrVisible: !hrEl.hidden && hr.height > 0,
+          spT: Math.round(sp.top),
+          spB: Math.round(sp.bottom),
+          hrB: Math.round(hr.bottom),
+          fightersT: Math.round(fighters.top),
+        };
+      });
+      assert.ok(vsHr320.hrVisible, `Home-Run meter must be visible on 320x568 check: ${JSON.stringify(vsHr320)}`);
+      assert.ok(vsHr320.spT >= vsHr320.hrB - 1 && vsHr320.spB <= vsHr320.fightersT + 1,
+        `320x568 200%-text Home-Run VS splash overlapped meter or HUD: ${JSON.stringify(vsHr320)}`);
+      await p320.ctx.close();
+
+      // 3. CSS Bio toggle alignment, Close button >= 44px, and landscape rules-bar pan-x
+      const cssMob = await openFrame({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+      await cssMob.frame.click('#btn-vs-mode');
+      await cssMob.page.waitForTimeout(120);
+      const bioToggleStyle = await cssMob.frame.evaluate(() => {
+        const el = document.getElementById('btn-css-bio-toggle');
+        const st = getComputedStyle(el);
+        return { display: st.display, alignItems: st.alignItems, justifyContent: st.justifyContent, h: Math.round(el.getBoundingClientRect().height) };
+      });
+      assert.equal(bioToggleStyle.alignItems, 'center', `#btn-css-bio-toggle must center vertically: ${JSON.stringify(bioToggleStyle)}`);
+      assert.equal(bioToggleStyle.justifyContent, 'center', `#btn-css-bio-toggle must center horizontally: ${JSON.stringify(bioToggleStyle)}`);
+      assert.ok(bioToggleStyle.h >= 44, `#btn-css-bio-toggle height < 44px: ${JSON.stringify(bioToggleStyle)}`);
+      await cssMob.frame.click('#btn-css-bio-toggle');
+      await cssMob.page.waitForTimeout(100);
+      const bioCloseStyle = await cssMob.frame.evaluate(() => {
+        const el = document.getElementById('btn-css-bio-close');
+        const st = getComputedStyle(el);
+        return { alignItems: st.alignItems, justifyContent: st.justifyContent, h: Math.round(el.getBoundingClientRect().height) };
+      });
+      assert.equal(bioCloseStyle.alignItems, 'center', `#btn-css-bio-close must center vertically: ${JSON.stringify(bioCloseStyle)}`);
+      assert.equal(bioCloseStyle.justifyContent, 'center', `#btn-css-bio-close must center horizontally: ${JSON.stringify(bioCloseStyle)}`);
+      assert.ok(bioCloseStyle.h >= 44, `#btn-css-bio-close touch height < 44px: ${JSON.stringify(bioCloseStyle)}`);
+      const bioCloseH = bioCloseStyle.h;
+      await cssMob.ctx.close();
+
+      const cssLand = await openFrame({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+      await cssLand.frame.click('#btn-vs-mode');
+      await cssLand.page.waitForTimeout(120);
+      const landRulesPan = await cssLand.frame.evaluate(() => getComputedStyle(document.getElementById('css-rules-bar')).touchAction);
+      assert.equal(landRulesPan, 'pan-x', `Landscape phone #css-rules-bar must support touch-action: pan-x, got "${landRulesPan}"`);
+      await cssLand.ctx.close();
+
+      console.log(`PASS: B11 live QA regressions verified (320x568 2P/4P 5-stock 999% 0 clipped pips; 4P/Training/Home-Run-200% VS splash clear; Bio toggle centered & Close ${bioCloseH}px; Controller dark selects >= ${Math.min(...ctrlSelects.map((s) => s.contrast))}:1 & focus clear)`);
+    }
+
     assert.equal(externalRequests.length, 0, `Unexpected external network requests: ${externalRequests.join(', ')}`);
     assert.equal(errors.length, 0, `Browser errors detected:\n${errors.join('\n')}`);
     console.log('PASS: Zero external network requests and zero console/page errors!');
