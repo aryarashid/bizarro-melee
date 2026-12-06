@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://bizarro-melee.vercel.app/sitemap.xml
