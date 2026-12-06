@@ -1,7 +1,10 @@
 {
   "version": 2,
   "outputDirectory": "web",
-  "cleanUrls": true,
+  "rewrites": [
+    { "source": "/support", "destination": "/support.html" },
+    { "source": "/privacy", "destination": "/privacy.html" }
+  ],
   "headers": [
     {
       "source": "/assets/(.*)",
