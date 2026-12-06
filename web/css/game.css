@@ -249,6 +249,37 @@ html, body {
     white-space: nowrap;
   }
 }
+.title-legal-links,
+.modal-legal-links {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 0.78rem;
+  color: var(--text-dim);
+}
+.title-legal-links a,
+.modal-legal-links a {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 8px;
+  color: var(--text-dim);
+  text-decoration: none;
+  font-weight: 700;
+}
+.title-legal-links a:hover,
+.modal-legal-links a:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+.title-legal-links a:focus-visible,
+.modal-legal-links a:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+  color: #fff;
+}
 
 /* CHARACTER SELECT SCREEN */
 .screen-css {
@@ -1541,8 +1572,8 @@ body[data-mode="training"] .hud-tech-feed {
   min-width: 44px;
   min-height: 44px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.45);
-  background: rgba(20, 18, 48, 0.68);
+  border: 2px solid rgba(255, 255, 255, 0.48);
+  background: rgba(20, 18, 48, 0.82);
   color: #fff;
   font-weight: 900;
   font-size: 0.78rem;
@@ -1551,14 +1582,14 @@ body[data-mode="training"] .hud-tech-feed {
   justify-content: center;
   touch-action: none;
 }
-.touch-btn.pressed { transform: scale(0.92); background: rgba(56, 245, 255, 0.55); color: #081226; }
-.touch-a { right: 4px; bottom: 44px; width: 60px; height: 60px; font-size: 1.05rem; background: rgba(66, 230, 149, 0.55); border-color: #9effcc; }
-.touch-b { right: 70px; bottom: 6px; width: 54px; height: 54px; font-size: 0.96rem; background: rgba(255, 75, 114, 0.58); border-color: #ff9cb2; }
-.touch-jump { right: 64px; bottom: 82px; width: 52px; height: 52px; background: rgba(56, 152, 255, 0.55); }
+.touch-btn.pressed { transform: scale(0.92); background: rgba(56, 245, 255, 0.86); color: #081226; }
+.touch-a { right: 4px; bottom: 44px; width: 60px; height: 60px; font-size: 1.05rem; background: rgba(12, 112, 70, 0.86); border-color: #9effcc; }
+.touch-b { right: 70px; bottom: 6px; width: 54px; height: 54px; font-size: 0.96rem; background: rgba(186, 28, 66, 0.84); border-color: #ff9cb2; }
+.touch-jump { right: 64px; bottom: 82px; width: 52px; height: 52px; background: rgba(22, 92, 196, 0.84); border-color: #9ad0ff; }
 .touch-shield { right: 124px; bottom: 46px; width: 46px; height: 46px; font-size: 0.62rem; }
 .touch-grab { right: 6px; bottom: 110px; width: 44px; height: 44px; font-size: 0.6rem; }
-.touch-sh { right: 122px; bottom: 104px; width: 44px; height: 44px; font-size: 0.64rem; background: rgba(56, 152, 255, 0.42); border-color: #9ad0ff; }
-.touch-smash { right: 130px; bottom: 0; width: 44px; height: 44px; font-size: 0.78rem; background: rgba(255, 223, 77, 0.52); border-color: #ffe885; color: #081226; }
+.touch-sh { right: 122px; bottom: 104px; width: 44px; height: 44px; font-size: 0.64rem; background: rgba(26, 74, 162, 0.84); border-color: #9ad0ff; }
+.touch-smash { right: 130px; bottom: 0; width: 44px; height: 44px; font-size: 0.78rem; background: rgba(255, 224, 77, 0.86); border-color: #ffe885; color: #081226; }
 
 /* RESPONSIVE / MOBILE PORTRAIT */
 /* Phones (portrait, or landscape up to 500px tall): Character Select drops the 300px bio column;
@@ -2413,6 +2444,64 @@ body[data-touch="1"][data-mode="training"] .hud-tech-feed {
 @media (max-width: 760px) {
   #btn-hud-hitboxes,
   #btn-hud-reset { display: none; }
+}
+
+/* Coarse pointers (phones & tablets): ensure interactive menu and modal controls meet
+   44px touch targets without altering compact desktop mouse/keyboard layouts. */
+@media (pointer: coarse) {
+  .title-actions .btn,
+  .title-footer-actions .btn-sm,
+  .title-legal-links a,
+  .modal-legal-links a,
+  .pause-actions .btn,
+  .modal-head .btn-sm,
+  .board-tabs .btn-sm,
+  .board-tabs .btn-xs,
+  .online-actions .btn,
+  .results-actions .btn,
+  .rebind-btn,
+  #btn-css-back,
+  #btn-css-start,
+  #btn-random-all,
+  .setting-row,
+  .setting-row select {
+    min-height: 44px;
+  }
+  .title-legal-links {
+    margin-top: 4px;
+  }
+  .port-tab {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  #btn-css-bio-toggle {
+    min-height: 44px;
+  }
+  .css-bio-panel.bio-open {
+    top: 50px;
+  }
+}
+/* On narrow phones (<= 430px wide) with 3-4 players, keep all four 44x44 port tabs and
+   Specials & Bio on one row without overflowing horizontally. */
+@media (pointer: coarse) and (max-width: 430px) {
+  .css-pick-banner:has(#btn-active-port-2:not([hidden])) #css-pick-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+/* On very short landscape phones (<= 400px tall), keep CSS pick banner compact enough
+   that at least two rows of fighters stay visible above 4P port cards. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 400px) {
+  .css-header { gap: 6px; }
+  .port-tab { min-height: 36px; }
+  #btn-css-bio-toggle { min-height: 36px; }
+  .css-bio-panel.bio-open { top: 42px; }
 }
 
 /* Windows High Contrast / Forced Colors: keep menus and HUD cards opaque over the 3D arena,
