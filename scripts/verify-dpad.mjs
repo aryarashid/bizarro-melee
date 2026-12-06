@@ -2479,13 +2479,15 @@ async function runControllerScreenBrowserChecks(openFrame, gameUrl) {
       Object.defineProperty(navigator, 'getGamepads', { value: () => [mk(), null, null, null], configurable: true });
     });
     await s.frame.locator('#btn-controller-open').click();
-    await s.page.waitForTimeout(200);
+    await s.frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const row = (label) => s.frame.locator('#ctrl-rebind-list button', { hasText: label });
     await row('Attack (A)').click();
     await s.frame.evaluate(() => { window.__mockPad.pressed = [1]; });
-    await s.page.waitForTimeout(200);
+    await s.frame.waitForFunction((k) => {
+      try { return Array.isArray(JSON.parse(localStorage.getItem(k) || 'null')?.padBinds?.attack); } catch { return false; }
+    }, CTRL_KEY, { timeout: 3000 }).catch(() => {});
     await s.frame.evaluate(() => { window.__mockPad.pressed = []; });
-    await s.page.waitForTimeout(200);
+    await s.frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const cfg = JSON.parse(await s.frame.evaluate((k) => localStorage.getItem(k), CTRL_KEY) || 'null');
     assert.deepEqual(cfg?.padBinds?.attack, [1], 'Pressing B while Attack is listening binds B to Attack');
     assert.deepEqual(cfg.padBinds.special, [0], 'B is still bound to Special after rebinding it to Attack (Special should swap to A)');
@@ -2576,12 +2578,12 @@ async function runWave5BrowserChecks(openFrame) {
       assert.deepEqual(st, { screen: 'results', sameMatch: true },
         `Mashing ${how} through the GAME! banner skipped the Results screen (now on "${st.screen}", same match: ${st.sameMatch})`);
       // Once the one-second lock is over, the same input works again.
-      await s.page.waitForTimeout(1000);
+      await s.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().resultsLockMs === 0, null, { timeout: 5000 });
       if (how === 'Space') {
         await s.page.keyboard.press('Space');
       } else {
         await s.frame.evaluate((b) => { window.__mockPad.pressed = [b]; }, how === 'pad A' ? 0 : 1);
-        await s.page.waitForTimeout(80);
+        await s.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen !== 'results', null, { timeout: 2000 }).catch(() => {});
         await s.frame.evaluate(() => { window.__mockPad.pressed = []; });
       }
       await s.page.waitForTimeout(200);
@@ -2598,26 +2600,44 @@ async function runWave5BrowserChecks(openFrame) {
   //     A tap during the lock is ignored and works after it. A mouse click works at once.
   await check(async () => {
     const t = await openFrame({ hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } });
+    const ib = await t.page.locator('iframe').boundingBox();
     await t.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
     await t.page.waitForTimeout(300);
     await endMatch(t.frame);
-    await t.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'results', null, { timeout: 5000 });
-    await t.frame.locator('#btn-results-rematch').tap();
+    const btn = await t.frame.waitForFunction(() => {
+      if (window.__BIZARRO_MELEE__.getState().screen !== 'results') return null;
+      const el = document.getElementById('btn-results-rematch');
+      if (!el) return null;
+      let r = el.getBoundingClientRect();
+      if (r.width <= 0) return null;
+      if (r.top < 0 || r.bottom > window.innerHeight) {
+        el.scrollIntoView({ block: 'center' });
+        r = el.getBoundingClientRect();
+      }
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, null, { timeout: 5000, polling: 'raf' }).then((h) => h.jsonValue());
+    await t.page.touchscreen.tap(ib.x + btn.x, ib.y + btn.y);
     await t.page.waitForTimeout(100);
     assert.deepEqual(await resultsState(t.frame), { screen: 'results', sameMatch: true }, 'A tap on Rematch the moment Results opens must be ignored');
-    await t.page.waitForTimeout(1000);
+    await t.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().resultsLockMs === 0, null, { timeout: 5000 });
     await t.frame.locator('#btn-results-rematch').tap();
     await t.page.waitForTimeout(200);
     assert.equal((await resultsState(t.frame)).screen, 'match', 'A tap on Rematch after the lock must start the rematch');
     await t.ctx.close();
 
     const m = await openFrame();
+    const mib = await m.page.locator('iframe').boundingBox();
     await m.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
     await m.page.waitForTimeout(300);
     await endMatch(m.frame);
-    await m.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'results', null, { timeout: 5000 });
-    assert.ok((await m.frame.evaluate(() => window.__BIZARRO_MELEE__.getState().resultsLockMs)) > 0, 'Results lock should be active');
-    await m.frame.locator('#btn-results-title').click();
+    const mbtn = await m.frame.waitForFunction(() => {
+      const st = window.__BIZARRO_MELEE__.getState();
+      if (st.screen !== 'results') return null;
+      const r = document.getElementById('btn-results-title')?.getBoundingClientRect();
+      return r && r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2, lockMs: st.resultsLockMs } : null;
+    }, null, { timeout: 5000, polling: 'raf' }).then((h) => h.jsonValue());
+    assert.ok(mbtn.lockMs > 0, 'Results lock should be active');
+    await m.page.mouse.click(mib.x + mbtn.x, mib.y + mbtn.y);
     await m.page.waitForTimeout(100);
     assert.equal((await resultsState(m.frame)).screen, 'title', 'A mouse click on Results works during the lock');
     await m.ctx.close();
@@ -2733,7 +2753,7 @@ async function runWave6BrowserChecks(openFrame) {
       m.fighters[1].percent = 77;
       m.fighters[0].metalFrames = 300;
     });
-    await tr.page.waitForTimeout(100);
+    await tr.frame.waitForFunction(() => !document.querySelector('#hud-fighters .hud-card .hud-buffs')?.hidden, null, { timeout: 3000 });
     const buffBeforeReset = await tr.frame.evaluate(() => {
       const el = document.querySelector('#hud-fighters .hud-card .hud-buffs');
       return { hidden: el?.hidden, text: el?.textContent || '' };
@@ -2742,7 +2762,7 @@ async function runWave6BrowserChecks(openFrame) {
     assert.ok(buffBeforeReset.text.includes('METAL'), `Expected METAL pill before Reset Pos, got "${buffBeforeReset.text}"`);
     // Click HUD Reset Pos
     await tr.frame.locator('#btn-hud-reset').click();
-    await tr.page.waitForTimeout(180);
+    await tr.frame.waitForFunction(() => document.querySelector('#hud-fighters .hud-card .hud-buffs')?.hidden === true, null, { timeout: 3000 });
     const afterHudReset = await tr.frame.evaluate(() => {
       const m = window.__BIZARRO_MELEE__.getMatch();
       const buffEl = document.querySelector('#hud-fighters .hud-card .hud-buffs');
@@ -3121,29 +3141,39 @@ async function runBrowserProof() {
       });
       const origGet = navigator.getGamepads?.bind(navigator);
       Object.defineProperty(navigator, 'getGamepads', { value: () => [mkPad()], configurable: true });
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const waitFrames = (n = 2) => new Promise((r) => {
+        let left = n;
+        const step = () => (--left <= 0 ? r() : requestAnimationFrame(step));
+        requestAnimationFrame(step);
+      });
+      const waitUntil = async (fn, ms = 1500) => {
+        const end = performance.now() + ms;
+        while (!fn() && performance.now() < end) await waitFrames(1);
+      };
       try {
         // Reset title focus after installing mock so any physical hardware gamepad on the host machine doesn't pre-shift focus
         window.__BIZARRO_MELEE__.openScreen('title');
         // Connecting a gamepad immediately highlights default (Quick Fight); first D-pad Right (15) moves to VS Mode
-        await wait(120);
+        await waitUntil(() => document.querySelector('.pad-focus')?.id === 'btn-quick-fight');
         const firstFocus = document.querySelector('.pad-focus')?.id || '';
-        state.pressed = [15]; await wait(120); state.pressed = []; await wait(90);
+        state.pressed = [15]; await waitUntil(() => document.querySelector('.pad-focus')?.id === 'btn-vs-mode'); state.pressed = []; await waitFrames(2);
         const secondFocus = document.querySelector('.pad-focus')?.id || '';
         const hintVisible = !document.getElementById('pad-hint-bar')?.hidden;
         // Press A (0) on VS Mode -> must enter CSS
-        state.pressed = [0]; await wait(150); state.pressed = []; await wait(120);
+        state.pressed = [0]; await waitUntil(() => window.__BIZARRO_MELEE__.getState().screen === 'css'); state.pressed = []; await waitFrames(2);
         const cssScreen = window.__BIZARRO_MELEE__.getState().screen;
         // Press B (1) on CSS -> must return cleanly to Title
-        state.pressed = [1]; await wait(120); state.pressed = []; await wait(90);
+        state.pressed = [1]; await waitUntil(() => window.__BIZARRO_MELEE__.getState().screen === 'title'); state.pressed = []; await waitFrames(2);
         const backScreen = window.__BIZARRO_MELEE__.getState().screen;
-        // [F1] Hold Start (9) on Title for 150ms -> must launch Quick Fight and NOT immediately pause!
-        state.pressed = [9]; await wait(180);
+        // [F1] Hold Start (9) on Title -> must launch Quick Fight and NOT immediately pause!
+        state.pressed = [9];
+        await waitUntil(() => window.__BIZARRO_MELEE__.getState().screen === 'match');
+        await waitFrames(4);
         const launchScreenWhileStartHeld = window.__BIZARRO_MELEE__.getState().screen;
         const launchStatusWhileStartHeld = window.__BIZARRO_MELEE__.getMatch()?.status || '';
-        state.pressed = []; await wait(80);
+        state.pressed = []; await waitFrames(2);
         window.__BIZARRO_MELEE__.openScreen('title');
-        await wait(60);
+        await waitFrames(2);
         return {
           nativeGetGamepads,
           nativeAccessible,
@@ -3171,15 +3201,15 @@ async function runBrowserProof() {
 
     // Keyboard menu navigation check (focus iframe -> ArrowRight -> VS Mode -> Enter -> CSS -> Escape -> Title)
     await desk.frame.locator('.game-title').click();
-    await desk.page.waitForTimeout(60);
+    await desk.frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await desk.page.keyboard.press('ArrowRight');
-    await desk.page.waitForTimeout(100);
+    await desk.frame.waitForFunction(() => Boolean(document.querySelector('.pad-focus')?.id), null, { timeout: 3000 });
     const kbFocused = await desk.frame.evaluate(() => document.querySelector('.pad-focus')?.id || '');
     await desk.page.keyboard.press('Enter');
-    await desk.page.waitForTimeout(120);
+    await desk.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'css', null, { timeout: 3000 });
     const kbCss = await desk.frame.evaluate(() => window.__BIZARRO_MELEE__.getState().screen);
     await desk.page.keyboard.press('Escape');
-    await desk.page.waitForTimeout(120);
+    await desk.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'title', null, { timeout: 3000 });
     const kbBack = await desk.frame.evaluate(() => window.__BIZARRO_MELEE__.getState().screen);
     assert.equal(kbFocused, 'btn-vs-mode', `Keyboard ArrowRight should focus btn-vs-mode, got "${kbFocused}"`);
     assert.equal(kbCss, 'css', `Keyboard Enter on VS Mode should open CSS, got "${kbCss}"`);
@@ -3200,7 +3230,11 @@ async function runBrowserProof() {
           active: a && a !== document.body ? a.id : '',
         };
       });
-      const press = async (key) => { await kf.page.keyboard.press(key); await kf.page.waitForTimeout(110); return focusState(); };
+      const press = async (key) => {
+        await kf.page.keyboard.press(key);
+        await kf.frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        return focusState();
+      };
       const assertOneFocus = (s, step) => {
         assert.equal(s.rings.length, 1, `${step}: expected exactly one menu ring, got ${JSON.stringify(s.rings)}`);
         assert.equal(s.active, s.rings[0], `${step}: browser focus (${s.active || 'body'}) must be on the ringed control (${s.rings[0]})`);
@@ -4346,7 +4380,17 @@ async function runBrowserProof() {
       // 2a) 400% zoom (320x256) Quick Fight splash/cue + 4P HUD 2x2 grid
       const z6 = await openFrame({ viewport: { width: 320, height: 256 } });
       await z6.frame.click('#btn-quick-fight');
-      await z6.page.waitForTimeout(80);
+      await z6.frame.waitForFunction(() => Boolean(window.__BIZARRO_MELEE__.getMatch()), { timeout: 5000 });
+      await z6.frame.evaluate(() => {
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'intro'; m.introTimer = 90; }
+      });
+      await z6.frame.waitForFunction(() => {
+        const sp = document.getElementById('hud-vs-splash');
+        const cue = document.getElementById('hud-kb-cue');
+        return sp && !sp.hidden && sp.getBoundingClientRect().height > 0
+          && cue && !cue.hidden && cue.getBoundingClientRect().height > 0;
+      }, { timeout: 3000 });
       const splash320 = await z6.frame.evaluate(() => {
         const sp = document.getElementById('hud-vs-splash');
         const cue = document.getElementById('hud-kb-cue');
@@ -4796,7 +4840,7 @@ async function runBrowserProof() {
     // C. Denied localStorage still plays
     const noStore = await openFrame({}, true, false);
     await noStore.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
-    await noStore.page.waitForTimeout(600);
+    await noStore.frame.waitForFunction(() => (window.__BIZARRO_MELEE__.getMatch()?.frame || 0) > 5, null, { timeout: 5000 });
     assert.ok((await noStore.frame.evaluate(() => window.__BIZARRO_MELEE__.getMatch()?.frame || 0)) > 5);
     await noStore.ctx.close();
     console.log('PASS: Storage-denied sandbox plays cleanly');
@@ -4804,7 +4848,7 @@ async function runBrowserProof() {
     // D. Legacy opaque-origin sandbox (sandbox="allow-scripts") still plays
     const leg = await openFrame({}, false, true);
     await leg.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
-    await leg.page.waitForTimeout(600);
+    await leg.frame.waitForFunction(() => (window.__BIZARRO_MELEE__.getMatch()?.frame || 0) > 5, null, { timeout: 5000 });
     assert.ok((await leg.frame.evaluate(() => window.__BIZARRO_MELEE__.getMatch()?.frame || 0)) > 5);
     await leg.ctx.close();
     console.log('PASS: Strict legacy opaque-origin sandbox plays cleanly');
@@ -4921,7 +4965,10 @@ async function runBrowserProof() {
       await cs.frame.locator('#btn-quick-fight').click();
       await cs.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getMatch()?.status === 'playing', null, { timeout: 8000 });
       await cs.page.keyboard.press('KeyJ');
-      await cs.page.waitForTimeout(80);
+      await cs.frame.waitForFunction(() => {
+        const f0 = window.__BIZARRO_MELEE__.getMatch()?.fighters?.[0];
+        return Boolean(f0 && (f0.moveKey || f0.state === 'attack'));
+      }, null, { timeout: 3000 }).catch(() => {});
       const attacked = await cs.frame.evaluate(() => {
         const f0 = window.__BIZARRO_MELEE__.getMatch()?.fighters?.[0];
         return Boolean(f0 && (f0.moveKey || f0.state === 'attack'));
@@ -5306,11 +5353,14 @@ async function runBrowserProof() {
       window.__mockGamepads[2].axes[0] = 0.95;  // P3 right
       window.__mockGamepads[3].axes[0] = -0.95; // P4 left
     });
-    await mpPage.waitForTimeout(140);
+    await mpPage.waitForFunction((before) => {
+      const cur = Array.from(document.querySelectorAll('#css-ports .port-card .port-fighter')).map((el) => el.textContent);
+      return cur.length === 4 && cur.every((name, i) => name !== before[i]);
+    }, beforePickIds, { timeout: 3000 }).catch(() => {});
     await mpPage.evaluate(() => {
       for (const p of window.__mockGamepads) { p.axes[0] = 0; p.axes[1] = 0; }
     });
-    await mpPage.waitForTimeout(80);
+    await mpPage.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const afterPickIds = await mpPage.evaluate(() =>
       Array.from(document.querySelectorAll('#css-ports .port-card .port-fighter')).map((el) => el.textContent)
     );
@@ -5324,14 +5374,14 @@ async function runBrowserProof() {
       window.__mockGamepads[2].buttons[1] = { pressed: true, value: 1 };
       window.__mockGamepads[3].buttons[0] = { pressed: true, value: 1 };
     });
-    await mpPage.waitForTimeout(120);
+    await mpPage.waitForFunction(() => document.querySelectorAll('#css-ports .port-card.locked').length === 4, null, { timeout: 3000 }).catch(() => {});
     await mpPage.evaluate(() => {
       window.__mockGamepads[0].buttons[0] = { pressed: false, value: 0 };
       window.__mockGamepads[1].buttons[1] = { pressed: false, value: 0 };
       window.__mockGamepads[2].buttons[1] = { pressed: false, value: 0 };
       window.__mockGamepads[3].buttons[0] = { pressed: false, value: 0 };
     });
-    await mpPage.waitForTimeout(80);
+    await mpPage.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const lockedState = await mpPage.evaluate(() => ({
       lockedCount: document.querySelectorAll('#css-ports .port-card.locked').length,
       readyVisible: !document.getElementById('css-ready-banner')?.hidden,
@@ -5342,9 +5392,9 @@ async function runBrowserProof() {
     assert.equal(lockedState.screen, 'css', 'Locking in stays on CSS until Start is pressed');
     // Pad 2 presses Cancel (DualSense HID Circle = button 2) -> ONLY P2 unlocks, stays on CSS!
     await mpPage.evaluate(() => { window.__mockGamepads[1].buttons[2] = { pressed: true, value: 1 }; });
-    await mpPage.waitForTimeout(110);
+    await mpPage.waitForFunction(() => document.querySelectorAll('#css-ports .port-card.locked').length === 3, null, { timeout: 3000 }).catch(() => {});
     await mpPage.evaluate(() => { window.__mockGamepads[1].buttons[2] = { pressed: false, value: 0 }; });
-    await mpPage.waitForTimeout(80);
+    await mpPage.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const afterP2Cancel = await mpPage.evaluate(() => ({
       lockedPorts: Array.from(document.querySelectorAll('#css-ports .port-card.locked')).map((el) => Number(el.dataset.port)),
       readyVisible: !document.getElementById('css-ready-banner')?.hidden,
@@ -5355,18 +5405,18 @@ async function runBrowserProof() {
     assert.equal(afterP2Cancel.screen, 'css', 'Pad 2 cancel must NOT exit CSS to Title');
     // Pad 2 re-locks, then Pad 1 presses Start (button 9) -> advances directly to Stage Select
     await mpPage.evaluate(() => { window.__mockGamepads[1].buttons[1] = { pressed: true, value: 1 }; });
-    await mpPage.waitForTimeout(110);
+    await mpPage.waitForFunction(() => document.querySelectorAll('#css-ports .port-card.locked').length === 4, null, { timeout: 3000 }).catch(() => {});
     await mpPage.evaluate(() => {
       window.__mockGamepads[1].buttons[1] = { pressed: false, value: 0 };
       window.__mockGamepads[0].buttons[9] = { pressed: true, value: 1 };
     });
-    await mpPage.waitForTimeout(130);
+    await mpPage.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'stage', null, { timeout: 3000 }).catch(() => {});
     await mpPage.evaluate(() => { window.__mockGamepads[0].buttons[9] = { pressed: false, value: 0 }; });
     const stageAfterStart = await mpPage.evaluate(() => window.__BIZARRO_MELEE__.getState().screen);
     assert.equal(stageAfterStart, 'stage', `Pressing Start with all 4 pads ready must advance to Stage Select, got "${stageAfterStart}"`);
     // Returning from Stage Select to CSS must preserve all 4 players' chosen fighters while unlocking tokens
     await mpPage.locator('#btn-stage-back').click();
-    await mpPage.waitForTimeout(100);
+    await mpPage.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'css', null, { timeout: 3000 }).catch(() => {});
     const backCssPicks = await mpPage.evaluate(() => ({
       screen: window.__BIZARRO_MELEE__.getState().screen,
       names: Array.from(document.querySelectorAll('#css-ports .port-card .port-fighter')).map((el) => el.textContent),
@@ -5394,7 +5444,10 @@ async function runBrowserProof() {
       window.__mockGamepads[2].axes[0] = 0.95;
       window.__mockGamepads[3].axes[0] = -0.95;
     });
-    await mpPage.waitForTimeout(450);
+    await mpPage.waitForFunction((b) => {
+      const f = window.__BIZARRO_MELEE__.getMatch()?.fighters;
+      return f && f[0].x > b[0].x + 25 && f[1].x < b[1].x - 25 && f[2].x > b[2].x + 25 && f[3].x < b[3].x - 25;
+    }, before4p, { timeout: 5000 }).catch(() => {});
     const after4p = await mpPage.evaluate(() => window.__BIZARRO_MELEE__.getMatch().fighters.map((f) => ({
       port: f.port, x: f.x, y: f.y,
     })));
@@ -5408,7 +5461,7 @@ async function runBrowserProof() {
       for (const p of window.__mockGamepads) p.axes[0] = 0;
       window.__mockGamepads[2].buttons[9] = { pressed: true, value: 1 };
     });
-    await mpPage.waitForTimeout(150);
+    await mpPage.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'pause', null, { timeout: 3000 }).catch(() => {});
     const pause4p = await mpPage.evaluate(() => ({
       screen: window.__BIZARRO_MELEE__.getState().screen,
       readout: document.getElementById('pause-tech-readout')?.textContent || '',
