@@ -2219,14 +2219,20 @@ body[data-layout="portrait"] .results-card-podium {
     padding: 4px 6px;
     gap: 5px;
   }
-  body[data-layout="portrait"] .hud-card canvas {
+  body[data-layout="portrait"] .hud-card canvas,
+  body[data-layout="portrait"] .hud-fighters[data-count="3"] .hud-card canvas,
+  body[data-layout="portrait"] .hud-fighters[data-count="4"] .hud-card canvas {
     width: 28px;
     height: 28px;
   }
-  body[data-layout="portrait"] .hud-card-name {
+  body[data-layout="portrait"] .hud-card-name,
+  body[data-layout="portrait"] .hud-fighters[data-count="3"] .hud-card-name,
+  body[data-layout="portrait"] .hud-fighters[data-count="4"] .hud-card-name {
     font-size: 0.66rem;
   }
-  body[data-layout="portrait"] .hud-pct {
+  body[data-layout="portrait"] .hud-pct,
+  body[data-layout="portrait"] .hud-fighters[data-count="3"] .hud-pct,
+  body[data-layout="portrait"] .hud-fighters[data-count="4"] .hud-pct {
     font-size: 1.12rem;
   }
   body[data-layout="portrait"] .stock-pip {
@@ -2249,7 +2255,7 @@ body[data-layout="portrait"] .results-card-podium {
   body[data-layout="portrait"] .hud-vs-splash .vs-badge { font-size: 1.35rem; }
   body[data-layout="portrait"] .hud-vs-splash .vs-name { font-size: 0.66rem; }
   body[data-layout="portrait"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash {
-    top: 37%;
+    top: 43%;
   }
 }
 /* Compact 320px portrait screens: prevent left touch stick from overlapping right button cluster

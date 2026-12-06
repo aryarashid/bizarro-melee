@@ -5676,30 +5676,49 @@ async function runBrowserProof() {
         assert.equal(c.clipped, 0, `Stock pips clipped on 320x568 2P card ${c.idx} at ${c.pct}: ${JSON.stringify(c)}`);
       }
 
-      // 4P VS splash on 320x568 portrait clears .hud-top and #hud-fighters
+      // 4P VS splash on 320x568 portrait clears .hud-top and #hud-fighters, and all 4 cards fit 5 stock pips at 199%
       await p320.frame.evaluate(() => window.__BIZARRO_MELEE__.openScreen('css'));
       await p320.page.waitForTimeout(80);
+      await p320.frame.selectOption('#sel-stocks', '5');
       await p320.frame.selectOption('#sel-player-count', '4');
       await p320.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('vs-stock', 'arguefield'));
       await p320.page.waitForTimeout(180);
       await p320.frame.evaluate(() => {
         const m = window.__BIZARRO_MELEE__.getMatch();
-        if (m) { m.status = 'intro'; m.introTimer = 90; }
+        if (m) {
+          m.status = 'intro';
+          m.introTimer = 90;
+          for (const f of m.fighters) { f.percent = 199; f.stocks = 5; }
+        }
       });
       await p320.frame.waitForFunction(() => {
         const sp = document.getElementById('hud-vs-splash');
-        return sp && !sp.hidden && sp.getBoundingClientRect().height > 0;
+        return sp && !sp.hidden && sp.getBoundingClientRect().height > 0
+          && document.querySelectorAll('#hud-fighters .hud-card').length === 4;
       }, { timeout: 3000 });
+      await p320.page.waitForTimeout(80);
       const vs4p320 = await p320.frame.evaluate(() => {
         const sp = document.getElementById('hud-vs-splash').getBoundingClientRect();
         const top = document.querySelector('.hud-top').getBoundingClientRect();
         const fighters = document.getElementById('hud-fighters').getBoundingClientRect();
-        return { spT: Math.round(sp.top), spB: Math.round(sp.bottom), topB: Math.round(top.bottom), fightersT: Math.round(fighters.top) };
+        const cards = [...document.querySelectorAll('#hud-fighters .hud-card')].map((card, idx) => {
+          const metaR = card.querySelector('.hud-card-meta').getBoundingClientRect();
+          const pips = [...card.querySelectorAll('.stock-pip:not([hidden])')].map((p) => p.getBoundingClientRect());
+          const clipped = pips.filter((r) => r.width <= 0 || r.right > metaR.right + 0.5 || r.left < metaR.left - 0.5).length;
+          return { idx, count: pips.length, clipped, pct: card.querySelector('.hud-pct')?.textContent?.trim() };
+        });
+        return { spT: Math.round(sp.top), spB: Math.round(sp.bottom), topB: Math.round(top.bottom), fightersT: Math.round(fighters.top), cards };
       });
+      assert.equal(vs4p320.cards.length, 4, `Expected 4 HUD cards on 320x568 4P: ${JSON.stringify(vs4p320)}`);
+      for (const c of vs4p320.cards) {
+        assert.equal(c.count, 5, `Expected 5 stock pips on 4P card ${c.idx}: ${JSON.stringify(c)}`);
+        assert.equal(c.pct, '199%', `Expected 199% on 4P card ${c.idx}: ${JSON.stringify(c)}`);
+        assert.equal(c.clipped, 0, `Stock pips clipped on 320x568 4P card ${c.idx} at ${c.pct}: ${JSON.stringify(c)}`);
+      }
       assert.ok(vs4p320.spT >= vs4p320.topB - 1 && vs4p320.spB <= vs4p320.fightersT + 1,
         `320x568 4P VS splash overlapped HUD: ${JSON.stringify(vs4p320)}`);
 
-      // Training Lab VS splash on 320x568 portrait clears #hud-training-bar and #hud-fighters
+      // Training Lab VS splash on 320x568 portrait clears visible #hud-training-bar and #hud-fighters
       await p320.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('training', 'arguefield'));
       await p320.page.waitForTimeout(180);
       await p320.frame.evaluate(() => {
@@ -5708,16 +5727,60 @@ async function runBrowserProof() {
       });
       await p320.frame.waitForFunction(() => {
         const sp = document.getElementById('hud-vs-splash');
-        return sp && !sp.hidden && sp.getBoundingClientRect().height > 0;
+        const bar = document.getElementById('hud-training-bar');
+        return sp && !sp.hidden && sp.getBoundingClientRect().height > 0
+          && bar && !bar.hidden && bar.getBoundingClientRect().height > 0;
       }, { timeout: 3000 });
       const vsTrain320 = await p320.frame.evaluate(() => {
         const sp = document.getElementById('hud-vs-splash').getBoundingClientRect();
-        const bar = document.getElementById('hud-training-bar').getBoundingClientRect();
+        const barEl = document.getElementById('hud-training-bar');
+        const bar = barEl.getBoundingClientRect();
         const fighters = document.getElementById('hud-fighters').getBoundingClientRect();
-        return { spT: Math.round(sp.top), spB: Math.round(sp.bottom), barB: Math.round(bar.bottom), fightersT: Math.round(fighters.top) };
+        return {
+          barVisible: !barEl.hidden && bar.height > 0,
+          barH: Math.round(bar.height),
+          spT: Math.round(sp.top),
+          spB: Math.round(sp.bottom),
+          barB: Math.round(bar.bottom),
+          fightersT: Math.round(fighters.top),
+        };
       });
+      assert.ok(vsTrain320.barVisible, `Training bar must be visible on 320x568 Training check: ${JSON.stringify(vsTrain320)}`);
       assert.ok(vsTrain320.spT >= vsTrain320.barB - 1 && vsTrain320.spB <= vsTrain320.fightersT + 1,
         `320x568 Training VS splash overlapped HUD: ${JSON.stringify(vsTrain320)}`);
+
+      // Home-Run Derby VS splash on 320x568 portrait at 200% text scaling clears visible #hud-homerun & #hud-fighters
+      await p320.frame.evaluate(() => {
+        document.documentElement.style.fontSize = '200%';
+        window.__BIZARRO_MELEE__.startMode('homerun', 'homerun');
+      });
+      await p320.page.waitForTimeout(180);
+      await p320.frame.evaluate(() => {
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'intro'; m.introTimer = 90; }
+      });
+      await p320.frame.waitForFunction(() => {
+        const sp = document.getElementById('hud-vs-splash');
+        const hr = document.getElementById('hud-homerun');
+        return sp && !sp.hidden && sp.getBoundingClientRect().height > 0
+          && hr && !hr.hidden && hr.getBoundingClientRect().height > 0;
+      }, { timeout: 3000 });
+      const vsHr320 = await p320.frame.evaluate(() => {
+        const sp = document.getElementById('hud-vs-splash').getBoundingClientRect();
+        const hrEl = document.getElementById('hud-homerun');
+        const hr = hrEl.getBoundingClientRect();
+        const fighters = document.getElementById('hud-fighters').getBoundingClientRect();
+        return {
+          hrVisible: !hrEl.hidden && hr.height > 0,
+          spT: Math.round(sp.top),
+          spB: Math.round(sp.bottom),
+          hrB: Math.round(hr.bottom),
+          fightersT: Math.round(fighters.top),
+        };
+      });
+      assert.ok(vsHr320.hrVisible, `Home-Run meter must be visible on 320x568 check: ${JSON.stringify(vsHr320)}`);
+      assert.ok(vsHr320.spT >= vsHr320.hrB - 1 && vsHr320.spB <= vsHr320.fightersT + 1,
+        `320x568 200%-text Home-Run VS splash overlapped meter or HUD: ${JSON.stringify(vsHr320)}`);
       await p320.ctx.close();
 
       // 3. CSS Bio toggle alignment, Close button >= 44px, and landscape rules-bar pan-x
