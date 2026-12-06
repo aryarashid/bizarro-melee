@@ -13,7 +13,11 @@ MAX_TOTAL = 500 * 1024 * 1024
 
 
 def runtime_files() -> list[str]:
-    names = ["index.html"]
+    names = [
+        name
+        for name in ("index.html", "support.html", "privacy.html", "manifest.webmanifest", "favicon.ico")
+        if (WEB / name).is_file()
+    ]
     for folder in ("css", "assets", "js"):
         base = WEB / folder
         if not base.exists():

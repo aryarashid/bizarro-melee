@@ -5482,6 +5482,117 @@ async function runBrowserProof() {
     await mpCtx.close();
     console.log('PASS: Live 4-Controller Playwright E2E (auto-4P CSS + PAD 1-4 + simultaneous mixed-hardware 4P movement + P3 pause + 4-pad tester) verified');
 
+    // B10. Live web QA regressions: manifest/favicon/support/privacy links packaged & reachable,
+    //      all 7 touch buttons pass WCAG AA (>= 4.5:1) on both dark and bright arenas, and
+    //      mobile touch menu/modal buttons meet >= 44px height without clipping on 390x844.
+    {
+      for (const rel of ['favicon.ico', 'manifest.webmanifest', 'support.html', 'privacy.html']) {
+        assert.ok(fs.existsSync(path.join(extractDir, rel)), `dpad ZIP missing ${rel}`);
+      }
+      const manifestJson = JSON.parse(fs.readFileSync(path.join(extractDir, 'manifest.webmanifest'), 'utf8'));
+      assert.equal(manifestJson.name, 'Bizarro Melee');
+      assert.ok(Array.isArray(manifestJson.icons) && manifestJson.icons.length > 0, 'manifest.webmanifest must list icon(s)');
+
+      const qaMob = await openFrame({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+      const titleMeta = await qaMob.frame.evaluate(() => {
+        const iconIco = document.querySelector('link[rel="icon"][href="favicon.ico"]');
+        const iconSvg = document.querySelector('link[rel="icon"][type="image/svg+xml"]');
+        const manifest = document.querySelector('link[rel="manifest"][href="manifest.webmanifest"]');
+        const legal = [...document.querySelectorAll('.title-legal-links a')].map((a) => ({
+          href: a.getAttribute('href'),
+          h: Math.round(a.getBoundingClientRect().height),
+          bottom: Math.round(a.getBoundingClientRect().bottom),
+        }));
+        const titleBtns = [...document.querySelectorAll('#screen-title .title-actions button, #screen-title .title-footer-actions button')].map((b) => ({
+          id: b.id,
+          h: Math.round(b.getBoundingClientRect().height),
+        }));
+        return {
+          hasIconIco: Boolean(iconIco),
+          hasIconSvg: Boolean(iconSvg),
+          hasManifest: Boolean(manifest),
+          legal,
+          smallTitleBtns: titleBtns.filter((b) => b.h < 44),
+        };
+      });
+      assert.ok(titleMeta.hasIconIco && titleMeta.hasIconSvg && titleMeta.hasManifest,
+        `Missing head icon/manifest links: ${JSON.stringify(titleMeta)}`);
+      assert.deepEqual(titleMeta.legal.map((l) => l.href), ['./support.html', './privacy.html'],
+        `Title screen must link to support.html and privacy.html: ${JSON.stringify(titleMeta.legal)}`);
+      assert.ok(titleMeta.legal.every((l) => l.h >= 44 && l.bottom <= 844),
+        `Title legal links must be >= 44px and unclipped on 390x844: ${JSON.stringify(titleMeta.legal)}`);
+      assert.deepEqual(titleMeta.smallTitleBtns, [],
+        `Title buttons under 44px on touch: ${JSON.stringify(titleMeta.smallTitleBtns)}`);
+
+      // Settings modal also links to Support & Privacy and keeps >= 44px Back button
+      await qaMob.frame.click('#btn-settings-open');
+      await qaMob.page.waitForTimeout(120);
+      const settingsCheck = await qaMob.frame.evaluate(() => ({
+        backH: Math.round(document.getElementById('btn-settings-back').getBoundingClientRect().height),
+        links: [...document.querySelectorAll('#screen-settings .modal-legal-links a')].map((a) => ({
+          href: a.getAttribute('href'),
+          h: Math.round(a.getBoundingClientRect().height),
+        })),
+      }));
+      assert.ok(settingsCheck.backH >= 44, `Settings Back under 44px: ${settingsCheck.backH}`);
+      assert.deepEqual(settingsCheck.links.map((l) => l.href), ['./support.html', './privacy.html']);
+      assert.ok(settingsCheck.links.every((l) => l.h >= 44), `Settings legal links under 44px: ${JSON.stringify(settingsCheck.links)}`);
+      await qaMob.frame.click('#btn-settings-back');
+
+      // Touch button WCAG AA contrast (>= 4.5:1) over dark (#0d0a1f) and bright (#ffffff) backgrounds
+      await qaMob.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('vs-stock', 'arguefield'));
+      await qaMob.page.waitForTimeout(400);
+      const touchContrasts = await qaMob.frame.evaluate(() => {
+        const parse = (s) => {
+          const m = s.match(/rgba?\(([^)]+)\)/);
+          if (!m) return [0, 0, 0, 1];
+          const p = m[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+          return [p[0], p[1], p[2], p.length >= 4 ? p[3] : 1];
+        };
+        const blend = (fg, bg) => [
+          fg[0] * fg[3] + bg[0] * (1 - fg[3]),
+          fg[1] * fg[3] + bg[1] * (1 - fg[3]),
+          fg[2] * fg[3] + bg[2] * (1 - fg[3]),
+        ];
+        const lum = ([r, g, b]) => {
+          const f = (c) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const ratio = (a, b) => {
+          const l1 = lum(a), l2 = lum(b);
+          return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+        };
+        return [...document.querySelectorAll('#touch-controls .touch-btn')].map((el) => {
+          const st = getComputedStyle(el);
+          const fg = parse(st.color);
+          const bg = parse(st.backgroundColor);
+          return {
+            key: el.dataset.touch,
+            dark: ratio(fg, blend(bg, [13, 10, 31])),
+            bright: ratio(fg, blend(bg, [255, 255, 255])),
+          };
+        });
+      });
+      for (const tc of touchContrasts) {
+        assert.ok(tc.dark >= 4.5 && tc.bright >= 4.5,
+          `Touch button "${tc.key}" failed WCAG AA contrast (<4.5:1): ${JSON.stringify(tc)}`);
+      }
+
+      // Pause modal buttons >= 44px on touch
+      await qaMob.frame.click('#btn-hud-pause');
+      await qaMob.page.waitForTimeout(120);
+      const smallPause = await qaMob.frame.evaluate(() =>
+        [...document.querySelectorAll('#screen-pause .pause-actions button')]
+          .map((b) => ({ id: b.id, h: Math.round(b.getBoundingClientRect().height) }))
+          .filter((b) => b.h < 44));
+      assert.deepEqual(smallPause, [], `Pause buttons under 44px on touch: ${JSON.stringify(smallPause)}`);
+
+      await qaMob.ctx.close();
+      const minDark = Math.min(...touchContrasts.map((c) => c.dark));
+      const minBright = Math.min(...touchContrasts.map((c) => c.bright));
+      console.log(`PASS: B10 live web QA regressions verified (favicon/manifest/support/privacy packaged & linked; 7/7 touch buttons >= ${Math.min(minDark, minBright)}:1 dark & bright; Title/Settings/Pause touch targets >= 44px)`);
+    }
+
     assert.equal(externalRequests.length, 0, `Unexpected external network requests: ${externalRequests.join(', ')}`);
     assert.equal(errors.length, 0, `Browser errors detected:\n${errors.join('\n')}`);
     console.log('PASS: Zero external network requests and zero console/page errors!');
