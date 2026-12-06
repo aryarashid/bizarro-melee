@@ -405,7 +405,7 @@
         <div id="hud-mode-info" class="hud-pill"></div>
         <div id="hud-timer" class="hud-timer">5:00</div>
         <div class="hud-top-right">
-          <button id="btn-hud-hitboxes" class="btn btn-ghost btn-xs" type="button" hidden>Hitboxes: Off</button>
+          <button id="btn-hud-hitboxes" class="btn btn-ghost btn-xs" type="button" aria-pressed="false" hidden>Hitboxes: Off</button>
           <button id="btn-hud-reset" class="btn btn-ghost btn-xs" type="button" hidden>Reset Pos</button>
           <button id="btn-hud-pause" class="btn btn-ghost btn-xs" type="button" aria-label="Pause match">Pause</button>
         </div>
@@ -449,7 +449,7 @@
         <span id="train-telemetry" class="train-telemetry">ADV -- &bull; 0 HIT</span>
       </div>
 
-      <div id="hud-banner" class="hud-banner" hidden>READY</div>
+      <div id="hud-banner" class="hud-banner" role="status" aria-live="polite" aria-atomic="true" hidden>READY</div>
       <div id="hud-vs-splash" class="hud-vs-splash" hidden>
         <div class="vs-side vs-left">
           <canvas id="vs-p1-canvas" width="128" height="128" aria-hidden="true"></canvas>
@@ -521,7 +521,7 @@
           <button id="btn-pause-restart" class="btn btn-secondary" type="button">Restart Match</button>
           <button id="btn-pause-controller" class="btn btn-secondary" type="button">Controller &amp; Combos</button>
           <button id="btn-pause-3d" class="btn btn-secondary" type="button" aria-pressed="true">Graphics: 3D WebGL</button>
-          <button id="btn-pause-hitboxes" class="btn btn-secondary" type="button">Toggle Hitboxes</button>
+          <button id="btn-pause-hitboxes" class="btn btn-secondary" type="button" aria-pressed="false">Toggle Hitboxes</button>
           <button id="btn-pause-mute" class="btn btn-secondary" type="button" aria-pressed="true">Sound: On</button>
           <button id="btn-pause-css" class="btn btn-ghost" type="button">Character Select</button>
           <button id="btn-pause-title" class="btn btn-ghost" type="button">Title Screen</button>
@@ -550,7 +550,7 @@
 
     <!-- RESPONSIVE MULTI-TOUCH CONTROLS -->
     <div id="touch-controls" class="touch-controls" hidden aria-label="Touch controls">
-      <div id="touch-stick-zone" class="touch-stick-zone" aria-label="Movement stick">
+      <div id="touch-stick-zone" class="touch-stick-zone" role="group" aria-roledescription="virtual joystick" aria-label="Movement stick">
         <div class="touch-stick-base">
           <div id="touch-stick-knob" class="touch-stick-knob"></div>
         </div>

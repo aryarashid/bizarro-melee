@@ -123,10 +123,10 @@ html, body {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, #ff4265, #ff8a3d);
+  background: linear-gradient(135deg, #d61f47, #c2410c);
   border-color: #ffd166;
   color: #fff;
-  box-shadow: 0 6px 22px rgba(255, 66, 101, 0.42);
+  box-shadow: 0 6px 22px rgba(214, 31, 71, 0.42);
 }
 .btn-accent {
   background: linear-gradient(135deg, #1fa2ff, #38f5ff);
@@ -273,7 +273,7 @@ html, body {
 }
 
 .mode-badge {
-  background: linear-gradient(90deg, #ff4b72, #ff9a3c);
+  background: linear-gradient(90deg, #d61f47, #b84600);
   color: #fff;
   font-weight: 900;
   font-size: 0.82rem;
@@ -381,7 +381,7 @@ html, body {
   padding: 10px 18px;
   border-radius: 10px;
   border: 2px solid #ffe14d;
-  background: linear-gradient(90deg, rgba(220, 38, 38, 0.95), rgba(245, 158, 11, 0.96), rgba(220, 38, 38, 0.95));
+  background: linear-gradient(90deg, rgba(185, 28, 28, 0.96), rgba(180, 83, 9, 0.96), rgba(185, 28, 28, 0.96));
   color: #fff;
   font-family: var(--font-display);
   font-size: 1.15rem;
@@ -698,6 +698,7 @@ html, body {
 
 /* MODALS */
 .screen-modal {
+  z-index: 20;
   align-items: center;
   justify-content: center;
   padding: 14px;
@@ -775,6 +776,7 @@ html, body {
 .screen-hud {
   position: absolute;
   inset: 0;
+  z-index: 1;
   pointer-events: none;
   display: flex;
   flex-direction: column;
@@ -789,6 +791,7 @@ html, body {
   gap: 8px;
 }
 .hud-top-right { display: flex; gap: 6px; pointer-events: auto; justify-self: end; }
+.hud-top-right .btn { white-space: nowrap; }
 .hud-pill {
   justify-self: start;
   max-width: 100%;
@@ -2214,6 +2217,35 @@ body[data-layout="portrait"] .results-card-podium {
     grid-column: 1 / -1;
   }
 }
+/* Short landscape (e.g. 640x360): compact the intro VS splash so it stays clear of the
+   Training Lab bar, Home-Run/Multi-Man/Event KO meter, keyboard cue, and touch action buttons. */
+@media (max-height: 440px) {
+  .hud-vs-splash {
+    top: 39%;
+    padding: 7px 14px;
+    gap: 10px;
+    border-radius: 14px;
+  }
+  .hud-vs-splash .vs-side { gap: 3px; }
+  .hud-vs-splash .vs-side canvas { width: 50px; height: 50px; }
+  .hud-vs-splash .vs-rivals-row .vs-mini-canvas { width: 38px; height: 38px; }
+  .hud-vs-splash .vs-badge { font-size: 1.55rem; }
+  .hud-vs-splash .vs-name { font-size: 0.76rem; }
+  #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash {
+    top: 56%;
+  }
+  body[data-touch="1"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash {
+    top: 42%;
+    padding: 4px 10px;
+    gap: 8px;
+    border-radius: 12px;
+  }
+  body[data-touch="1"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-side { gap: 2px; }
+  body[data-touch="1"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-side canvas { width: 38px; height: 38px; }
+  body[data-touch="1"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-rivals-row .vs-mini-canvas { width: 30px; height: 30px; }
+  body[data-touch="1"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-badge { font-size: 1.25rem; }
+  body[data-touch="1"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-name { font-size: 0.66rem; white-space: nowrap; }
+}
 /* Ultra-short viewports (e.g. 400% browser zoom at 320x256): let Character Select scroll vertically
    instead of collapsing the fighter grid to 0px and clipping port cards off the bottom, and keep
    intro VS splash cleanly separated above the keyboard cue. */
@@ -2233,6 +2265,20 @@ body[data-layout="portrait"] .results-card-podium {
   .hud-vs-splash .vs-rivals-row .vs-mini-canvas { width: 28px; height: 28px; }
   .hud-vs-splash .vs-badge { font-size: 1.15rem; }
   .hud-vs-splash .vs-name { font-size: 0.62rem; }
+  #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash {
+    top: 56%;
+  }
+  body[data-touch="1"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash {
+    top: 56%;
+    left: calc(50% - 25px);
+    max-width: calc(100vw - 348px);
+    padding: 4px 8px;
+    gap: 5px;
+  }
+  body[data-touch="1"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-side { min-width: 0; }
+  body[data-touch="1"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-side canvas { width: 30px; height: 30px; }
+  body[data-touch="1"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-rivals-row .vs-mini-canvas { width: 24px; height: 24px; }
+  body[data-touch="1"] #screen-hud:has(#hud-training-bar:not([hidden]), #hud-homerun:not([hidden])) .hud-vs-splash .vs-name { font-size: 0.58rem; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .hud-kb-cue {
     margin-bottom: 4px;
     padding: 2px 6px;
@@ -2361,11 +2407,12 @@ body[data-touch="1"] .train-chip select {
 body[data-touch="1"][data-mode="training"] .hud-tech-feed {
   top: calc(max(10px, env(safe-area-inset-top)) + max(110px, calc(clamp(1.35rem, 3vw, 2rem) * 1.25 + 2.5rem + 36px)));
 }
-/* Phones: Hitboxes and Reset Pos do not fit beside a 44px Pause, and both are duplicated
-   in the Pause menu (Hitboxes toggle, Reset Positions), so the top row keeps only Pause. */
+/* Phones & narrow viewports: Hitboxes and Reset Pos do not fit beside the centered timer
+   (or wrap onto 2 lines above the Training bar), and both are duplicated in the Pause menu,
+   so the top row keeps only Pause regardless of touch/pause state. */
 @media (max-width: 760px) {
-  body[data-touch="1"] #btn-hud-hitboxes,
-  body[data-touch="1"] #btn-hud-reset { display: none; }
+  #btn-hud-hitboxes,
+  #btn-hud-reset { display: none; }
 }
 
 /* Windows High Contrast / Forced Colors: keep menus and HUD cards opaque over the 3D arena,
