@@ -44,6 +44,11 @@ html, body {
   border: 0;
 }
 
+.game-main {
+  position: fixed;
+  inset: 0;
+}
+
 #game-canvas-3d,
 #game-canvas {
   position: fixed;
@@ -105,7 +110,9 @@ html, body {
 .setting-row input:focus-visible,
 .setting-row select:focus-visible,
 .invite-row input:focus-visible,
-.touch-btn:focus-visible {
+.touch-btn:focus-visible,
+.css-bio-panel:focus-visible,
+.results-cards:focus-visible {
   outline: 3px solid var(--gold);
   outline-offset: 2px;
 }
@@ -2521,7 +2528,9 @@ body[data-touch="1"] .hud-training-bar {
   top: calc(max(10px, env(safe-area-inset-top)) + max(50px, calc(clamp(1.35rem, 3vw, 2rem) * 1.25 + 12px)));
 }
 body[data-touch="1"] .hud-training-bar .btn,
-body[data-touch="1"] .train-chip select {
+body[data-touch="1"] .train-chip select,
+body[data-touch-ui="1"] .pause-training-controls .btn,
+body[data-touch-ui="1"] .pause-training-controls .train-chip select {
   min-height: 44px;
 }
 body[data-touch="1"][data-mode="training"] .hud-tech-feed {
@@ -2553,8 +2562,25 @@ body[data-touch="1"][data-mode="training"] .hud-tech-feed {
   #btn-css-start,
   #btn-random-all,
   .setting-row,
-  .setting-row select {
+  .setting-row select,
+  .setting-row input[type="range"],
+  .rule-chip,
+  .rule-chip select,
+  .pause-training-controls .btn,
+  .pause-training-controls .train-chip select {
     min-height: 44px;
+  }
+  .rule-chip {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  .rule-chip select {
+    min-width: 44px;
+  }
+  .port-controls button,
+  .port-controls select {
+    min-height: 44px;
+    padding: 4px 8px;
   }
   .title-legal-links {
     margin-top: 4px;
@@ -2585,6 +2611,27 @@ body[data-touch="1"][data-mode="training"] .hud-tech-feed {
     white-space: nowrap;
   }
 }
+/* Compact portrait phones (<= 699px tall): keep port card controls comfortably tappable
+   while preserving >= 2.5 fighter rows in 4P Teams CSS. */
+@media (pointer: coarse) and (max-height: 699px) {
+  .port-controls button,
+  .port-controls select {
+    min-height: 32px;
+    padding: 3px 6px;
+  }
+  .css-ports:has(> .port-card:nth-child(3)) .port-controls button,
+  .css-ports:has(> .port-card:nth-child(3)) .port-controls select {
+    min-height: 26px;
+    padding: 2px 5px;
+  }
+}
+@media (pointer: coarse) and (max-height: 590px) and (orientation: portrait) {
+  .css-ports:has(> .port-card:nth-child(3)) .port-controls button,
+  .css-ports:has(> .port-card:nth-child(3)) .port-controls select {
+    min-height: 22px;
+    padding: 2px 4px;
+  }
+}
 /* On very short landscape phones (<= 400px tall), keep CSS pick banner compact enough
    that at least two rows of fighters stay visible above 4P port cards. */
 @media (pointer: coarse) and (orientation: landscape) and (max-height: 400px) {
@@ -2592,6 +2639,10 @@ body[data-touch="1"][data-mode="training"] .hud-tech-feed {
   .port-tab { min-height: 36px; }
   #btn-css-bio-toggle { min-height: 36px; }
   .css-bio-panel.bio-open { top: 42px; }
+  .port-controls button,
+  .port-controls select { min-height: 26px; padding: 2px 6px; }
+  .css-ports:has(> .port-card:nth-child(3)) .port-controls button,
+  .css-ports:has(> .port-card:nth-child(3)) .port-controls select { min-height: 22px; padding: 2px 5px; }
 }
 
 /* Windows High Contrast / Forced Colors: keep menus and HUD cards opaque over the 3D arena,
