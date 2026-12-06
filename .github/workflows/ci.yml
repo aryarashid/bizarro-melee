@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build ZIP & Verify Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify reproducible dpad.games ZIP
+        run: |
+          python3 scripts/build-dpad.py /tmp/bizarro-melee-dpad.zip
+          if ! cmp -s dist/bizarro-melee-dpad.zip /tmp/bizarro-melee-dpad.zip; then
+            echo "::error::dist/bizarro-melee-dpad.zip is out of date with web/. Rebuild with: python3 scripts/build-dpad.py"
+            exit 1
+          fi
+
+      - name: Install Playwright Chromium
+        run: |
+          mkdir -p /tmp/pw
+          npm --prefix /tmp/pw install --no-audit --no-fund playwright
+          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Run verification suite
+        env:
+          PLAYWRIGHT_MODULE: /tmp/pw/node_modules/playwright
+        run: |
+          node scripts/verify-dpad.mjs /tmp/bizarro-proof
+          git diff --exit-code dist/bizarro-melee-dpad.zip

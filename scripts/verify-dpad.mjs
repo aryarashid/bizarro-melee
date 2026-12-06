@@ -3041,7 +3041,11 @@ async function runBrowserProof() {
   hostUrl = await listen(hostServer);
   gameUrl = await listen(gameServer);
 
-  const gpu = process.platform === 'darwin' ? ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=metal'] : [];
+  const gpu = process.platform === 'darwin'
+    ? ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=metal']
+    : process.platform === 'linux'
+      ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+      : [];
   const browser = await pw.chromium.launch({ headless: true, args: gpu });
   const errors = [];
   const externalRequests = [];
