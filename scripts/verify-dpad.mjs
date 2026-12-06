@@ -4346,7 +4346,17 @@ async function runBrowserProof() {
       // 2a) 400% zoom (320x256) Quick Fight splash/cue + 4P HUD 2x2 grid
       const z6 = await openFrame({ viewport: { width: 320, height: 256 } });
       await z6.frame.click('#btn-quick-fight');
-      await z6.page.waitForTimeout(80);
+      await z6.frame.waitForFunction(() => Boolean(window.__BIZARRO_MELEE__.getMatch()), { timeout: 5000 });
+      await z6.frame.evaluate(() => {
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'intro'; m.introTimer = 90; }
+      });
+      await z6.frame.waitForFunction(() => {
+        const sp = document.getElementById('hud-vs-splash');
+        const cue = document.getElementById('hud-kb-cue');
+        return sp && !sp.hidden && sp.getBoundingClientRect().height > 0
+          && cue && !cue.hidden && cue.getBoundingClientRect().height > 0;
+      }, { timeout: 3000 });
       const splash320 = await z6.frame.evaluate(() => {
         const sp = document.getElementById('hud-vs-splash');
         const cue = document.getElementById('hud-kb-cue');
