@@ -2576,12 +2576,12 @@ async function runWave5BrowserChecks(openFrame) {
       assert.deepEqual(st, { screen: 'results', sameMatch: true },
         `Mashing ${how} through the GAME! banner skipped the Results screen (now on "${st.screen}", same match: ${st.sameMatch})`);
       // Once the one-second lock is over, the same input works again.
-      await s.page.waitForTimeout(1000);
+      await s.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().resultsLockMs === 0, null, { timeout: 5000 });
       if (how === 'Space') {
         await s.page.keyboard.press('Space');
       } else {
         await s.frame.evaluate((b) => { window.__mockPad.pressed = [b]; }, how === 'pad A' ? 0 : 1);
-        await s.page.waitForTimeout(80);
+        await s.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen !== 'results', null, { timeout: 2000 }).catch(() => {});
         await s.frame.evaluate(() => { window.__mockPad.pressed = []; });
       }
       await s.page.waitForTimeout(200);
@@ -2598,26 +2598,44 @@ async function runWave5BrowserChecks(openFrame) {
   //     A tap during the lock is ignored and works after it. A mouse click works at once.
   await check(async () => {
     const t = await openFrame({ hasTouch: true, isMobile: true, viewport: { width: 844, height: 390 } });
+    const ib = await t.page.locator('iframe').boundingBox();
     await t.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
     await t.page.waitForTimeout(300);
     await endMatch(t.frame);
-    await t.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'results', null, { timeout: 5000, polling: 'raf' });
-    await t.frame.locator('#btn-results-rematch').tap({ force: true });
+    const btn = await t.frame.waitForFunction(() => {
+      if (window.__BIZARRO_MELEE__.getState().screen !== 'results') return null;
+      const el = document.getElementById('btn-results-rematch');
+      if (!el) return null;
+      let r = el.getBoundingClientRect();
+      if (r.width <= 0) return null;
+      if (r.top < 0 || r.bottom > window.innerHeight) {
+        el.scrollIntoView({ block: 'center' });
+        r = el.getBoundingClientRect();
+      }
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }, null, { timeout: 5000, polling: 'raf' }).then((h) => h.jsonValue());
+    await t.page.touchscreen.tap(ib.x + btn.x, ib.y + btn.y);
     await t.page.waitForTimeout(100);
     assert.deepEqual(await resultsState(t.frame), { screen: 'results', sameMatch: true }, 'A tap on Rematch the moment Results opens must be ignored');
-    await t.page.waitForTimeout(1000);
+    await t.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().resultsLockMs === 0, null, { timeout: 5000 });
     await t.frame.locator('#btn-results-rematch').tap();
     await t.page.waitForTimeout(200);
     assert.equal((await resultsState(t.frame)).screen, 'match', 'A tap on Rematch after the lock must start the rematch');
     await t.ctx.close();
 
     const m = await openFrame();
+    const mib = await m.page.locator('iframe').boundingBox();
     await m.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
     await m.page.waitForTimeout(300);
     await endMatch(m.frame);
-    await m.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'results', null, { timeout: 5000, polling: 'raf' });
-    assert.ok((await m.frame.evaluate(() => window.__BIZARRO_MELEE__.getState().resultsLockMs)) > 0, 'Results lock should be active');
-    await m.frame.locator('#btn-results-title').click({ force: true });
+    const mbtn = await m.frame.waitForFunction(() => {
+      const st = window.__BIZARRO_MELEE__.getState();
+      if (st.screen !== 'results') return null;
+      const r = document.getElementById('btn-results-title')?.getBoundingClientRect();
+      return r && r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2, lockMs: st.resultsLockMs } : null;
+    }, null, { timeout: 5000, polling: 'raf' }).then((h) => h.jsonValue());
+    assert.ok(mbtn.lockMs > 0, 'Results lock should be active');
+    await m.page.mouse.click(mib.x + mbtn.x, mib.y + mbtn.y);
     await m.page.waitForTimeout(100);
     assert.equal((await resultsState(m.frame)).screen, 'title', 'A mouse click on Results works during the lock');
     await m.ctx.close();
