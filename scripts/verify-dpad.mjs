@@ -5881,6 +5881,281 @@ async function runBrowserProof() {
       console.log(`PASS: B11 live QA regressions verified (320x568 2P/4P 5-stock 999% 0 clipped pips; 4P/Training/Home-Run-200% VS splash clear; Bio toggle centered & Close ${bioCloseH}px; Controller dark selects >= ${Math.min(...ctrlSelects.map((s) => s.contrast))}:1 & focus clear)`);
     }
 
+    // B12. Live QA WCAG 2.1 AA & touch-target regressions:
+    //      1) <main id="game-main"> landmark wraps both canvases and #ui-layer.
+    //      2) Every visible .touch-btn accessible name contains its visible text as whole token(s) (SC 2.5.3 Label in Name).
+    //      3) Scrollable non-interactive regions (#css-bio-panel, #results-cards) support real Tab/Shift+Tab focus,
+    //         ArrowDown scrolling with overflow, ignore Enter (no accidental Rematch/confirm), and keep focus with an idle gamepad.
+    //      4) Mobile (390x844 touch) CSS rule chips/selects, port controls, Settings/Controller range sliders,
+    //         and Training Pause controls (including hybrid fine-pointer touchscreen via data-touch-ui="1") meet >= 44px.
+    {
+      const a11yDesk = await openFrame({ viewport: { width: 1440, height: 900 } });
+      // Define a real configurable mock 2-pad array so idle P1 never steals focus AND P2 stays responsive on CSS.
+      await a11yDesk.frame.evaluate(() => {
+        const makePad = (index, id) => ({
+          id,
+          index,
+          connected: true,
+          mapping: 'standard',
+          axes: [0, 0, 0, 0],
+          buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })),
+          timestamp: performance.now(),
+        });
+        window.__b12Pads = [
+          makePad(0, 'B12 Idle Pad 1 (STANDARD GAMEPAD)'),
+          makePad(1, 'B12 Live Pad 2 (STANDARD GAMEPAD)'),
+        ];
+        Object.defineProperty(navigator, 'getGamepads', {
+          configurable: true,
+          value: () => window.__b12Pads,
+        });
+        for (const pad of window.__b12Pads) {
+          const ev = new Event('gamepadconnected');
+          Object.defineProperty(ev, 'gamepad', { value: pad });
+          window.dispatchEvent(ev);
+        }
+      });
+      await a11yDesk.frame.waitForFunction(() => {
+        const bar = document.getElementById('pad-hint-bar');
+        return Boolean(bar && !bar.hidden && bar.textContent.includes('2'));
+      }, null, { timeout: 3000 });
+      const padDiag = await a11yDesk.frame.evaluate(() => ({
+        rawCount: Array.from(navigator.getGamepads()).filter(Boolean).length,
+        hintText: document.getElementById('pad-hint-bar')?.textContent || '',
+      }));
+      assert.equal(padDiag.rawCount, 2, `B12 mock gamepads failed to register: ${JSON.stringify(padDiag)}`);
+
+      const landmarkInfo = await a11yDesk.frame.evaluate(() => {
+        const main = document.querySelector('main#game-main');
+        return Boolean(
+          main &&
+          main.contains(document.getElementById('game-canvas-3d')) &&
+          main.contains(document.getElementById('game-canvas')) &&
+          main.contains(document.getElementById('ui-layer'))
+        );
+      });
+      assert.equal(landmarkInfo, true, 'main#game-main must wrap both canvases and #ui-layer');
+
+      // Test #css-bio-panel real Tab focus + ArrowDown scroll + Enter no-op + idle P1 retention + P2 Confirm lock at 200% text scaling.
+      await a11yDesk.frame.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      await a11yDesk.frame.click('#btn-vs-mode');
+      await a11yDesk.page.waitForTimeout(200);
+      // Tab from the last roster tile into #css-bio-panel (real keyboard Tab, not programmatic .focus()).
+      await a11yDesk.frame.evaluate(() => {
+        const tiles = document.querySelectorAll('#css-grid .css-tile');
+        tiles[tiles.length - 1].focus();
+      });
+      await a11yDesk.page.keyboard.press('Tab');
+      await a11yDesk.page.waitForTimeout(180);
+      const bioBefore = await a11yDesk.frame.evaluate(() => {
+        const el = document.getElementById('css-bio-panel');
+        return { activeId: document.activeElement?.id, overflow: el.scrollHeight - el.clientHeight, scrollTop: el.scrollTop };
+      });
+      assert.equal(bioBefore.activeId, 'css-bio-panel', `Tab did not land on #css-bio-panel or idle gamepad stole focus: ${JSON.stringify(bioBefore)}`);
+      assert.ok(bioBefore.overflow > 20, `Expected #css-bio-panel overflow at 200% text: ${JSON.stringify(bioBefore)}`);
+      for (let i = 0; i < 4; i++) await a11yDesk.page.keyboard.press('ArrowDown');
+      await a11yDesk.page.waitForTimeout(120);
+      await a11yDesk.page.keyboard.press('Enter');
+      await a11yDesk.page.waitForTimeout(150);
+      const bioAfter = await a11yDesk.frame.evaluate(() => ({
+        screen: window.__BIZARRO_MELEE__.getState().screen,
+        activeId: document.activeElement?.id,
+        scrollTop: document.getElementById('css-bio-panel').scrollTop,
+      }));
+      assert.equal(bioAfter.screen, 'css', `Enter on #css-bio-panel must keep CSS open: ${JSON.stringify(bioAfter)}`);
+      assert.equal(bioAfter.activeId, 'css-bio-panel', `ArrowDown/Enter must keep focus on #css-bio-panel: ${JSON.stringify(bioAfter)}`);
+      assert.ok(bioAfter.scrollTop > bioBefore.scrollTop, `ArrowDown must scroll #css-bio-panel: ${JSON.stringify(bioAfter)}`);
+
+      // While desktop Bio holds focus, P2's gamepad Confirm must still lock P2's fighter without stealing P1's Bio focus.
+      await a11yDesk.frame.evaluate(() => { window.__b12Pads[1].buttons[0] = { pressed: true, touched: true, value: 1 }; });
+      await a11yDesk.page.waitForTimeout(150);
+      await a11yDesk.frame.evaluate(() => { window.__b12Pads[1].buttons[0] = { pressed: false, touched: false, value: 0 }; });
+      await a11yDesk.page.waitForTimeout(100);
+      const p2LockState = await a11yDesk.frame.evaluate(() => ({
+        p2Locked: Boolean(document.querySelector('#css-ports .port-card[data-port="1"]')?.classList.contains('locked')),
+        activeId: document.activeElement?.id,
+      }));
+      assert.equal(p2LockState.p2Locked, true, `P2 gamepad Confirm must still lock P2 while desktop Bio is focused: ${JSON.stringify(p2LockState)}`);
+      assert.equal(p2LockState.activeId, 'css-bio-panel', `P2 gamepad Confirm must not steal focus from desktop Bio: ${JSON.stringify(p2LockState)}`);
+
+      // P1 D-pad Right from desktop Bio moves cursor to next fighter, returns focus to roster, and next A locks P1.
+      await a11yDesk.frame.evaluate(() => { window.__b12Pads[0].buttons[15] = { pressed: true, touched: true, value: 1 }; });
+      await a11yDesk.page.waitForTimeout(150);
+      await a11yDesk.frame.evaluate(() => { window.__b12Pads[0].buttons[15] = { pressed: false, touched: false, value: 0 }; });
+      await a11yDesk.page.waitForTimeout(80);
+      await a11yDesk.frame.evaluate(() => { window.__b12Pads[0].buttons[0] = { pressed: true, touched: true, value: 1 }; });
+      await a11yDesk.page.waitForTimeout(150);
+      await a11yDesk.frame.evaluate(() => { window.__b12Pads[0].buttons[0] = { pressed: false, touched: false, value: 0 }; });
+      await a11yDesk.page.waitForTimeout(80);
+      const p1LockState = await a11yDesk.frame.evaluate(() => ({
+        p1Locked: Boolean(document.querySelector('#css-ports .port-card[data-port="0"]')?.classList.contains('locked')),
+        inGrid: Boolean(document.getElementById('css-grid')?.contains(document.activeElement)),
+      }));
+      assert.equal(p1LockState.inGrid, true, `P1 D-pad Right from desktop Bio must return focus to roster grid: ${JSON.stringify(p1LockState)}`);
+      assert.equal(p1LockState.p1Locked, true, `P1 A press after moving off desktop Bio must lock P1 fighter: ${JSON.stringify(p1LockState)}`);
+
+      // Compact Bio overlay: Shift+Tab from Close onto #css-bio-panel.bio-open holds focus against idle gamepad.
+      await a11yDesk.page.setViewportSize({ width: 760, height: 600 });
+      await a11yDesk.page.waitForTimeout(150);
+      await a11yDesk.frame.click('#btn-css-bio-toggle');
+      await a11yDesk.page.waitForTimeout(120);
+      await a11yDesk.page.keyboard.press('Shift+Tab');
+      await a11yDesk.page.waitForTimeout(180);
+      const compactBioFocus = await a11yDesk.frame.evaluate(() => ({
+        bioOpen: Boolean(document.getElementById('css-bio-panel')?.classList.contains('bio-open')),
+        activeId: document.activeElement?.id,
+      }));
+      assert.equal(compactBioFocus.bioOpen, true, 'Compact Bio overlay should be open');
+      assert.equal(compactBioFocus.activeId, 'css-bio-panel', `Idle gamepad bounced Shift+Tab out of compact Bio overlay: ${JSON.stringify(compactBioFocus)}`);
+      await a11yDesk.frame.click('#btn-css-bio-close');
+      await a11yDesk.page.waitForTimeout(100);
+
+      // Test #results-cards Shift+Tab from Rematch -> real ArrowDown scroll -> Enter does NOT launch Rematch!
+      // Use a 4P match at 720x450 (200% zoom) so #results-cards has genuine vertical overflow.
+      await a11yDesk.page.setViewportSize({ width: 720, height: 450 });
+      await a11yDesk.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.setTeamBattle(false, 4);
+        window.__BIZARRO_MELEE__.startMode('vs-stock', 'arguefield');
+      });
+      await a11yDesk.page.waitForTimeout(250);
+      await a11yDesk.frame.evaluate(() => {
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        m.status = 'ended';
+        m.winnerPort = 0;
+        window.__BIZARRO_MELEE__.showResults();
+      });
+      await a11yDesk.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'results' && window.__BIZARRO_MELEE__.getState().resultsLockMs === 0, null, { timeout: 5000 });
+      await a11yDesk.frame.evaluate(() => { document.getElementById('btn-results-rematch').focus(); });
+      await a11yDesk.page.keyboard.press('Shift+Tab');
+      await a11yDesk.page.waitForTimeout(180);
+      const resBefore = await a11yDesk.frame.evaluate(() => {
+        const el = document.getElementById('results-cards');
+        return { activeId: document.activeElement?.id, role: el.getAttribute('role'), overflow: el.scrollHeight - el.clientHeight, scrollTop: el.scrollTop };
+      });
+      assert.equal(resBefore.activeId, 'results-cards', `Shift+Tab from Rematch must focus #results-cards and hold against idle gamepad: ${JSON.stringify(resBefore)}`);
+      assert.equal(resBefore.role, 'region', '#results-cards must declare role="region"');
+      assert.ok(resBefore.overflow > 10, `Expected #results-cards overflow at 200% text: ${JSON.stringify(resBefore)}`);
+      for (let i = 0; i < 4; i++) await a11yDesk.page.keyboard.press('ArrowDown');
+      await a11yDesk.page.waitForTimeout(120);
+      await a11yDesk.page.keyboard.press('Enter');
+      await a11yDesk.page.waitForTimeout(180);
+      const resAfter = await a11yDesk.frame.evaluate(() => ({
+        screen: window.__BIZARRO_MELEE__.getState().screen,
+        activeId: document.activeElement?.id,
+        scrollTop: document.getElementById('results-cards').scrollTop,
+      }));
+      assert.equal(resAfter.screen, 'results', `Enter while #results-cards is focused must NOT launch Rematch: ${JSON.stringify(resAfter)}`);
+      assert.equal(resAfter.activeId, 'results-cards', `ArrowDown/Enter must keep focus on #results-cards: ${JSON.stringify(resAfter)}`);
+      assert.ok(resAfter.scrollTop > resBefore.scrollTop, `ArrowDown must scroll #results-cards: ${JSON.stringify(resAfter)}`);
+      await a11yDesk.ctx.close();
+
+      // Hybrid fine-pointer touchscreen check: Pause Training Lab via touch sets data-touch-ui="1" and >= 44px targets.
+      const hybrid = await openFrame({ viewport: { width: 1280, height: 720 }, hasTouch: false, isMobile: false });
+      await hybrid.frame.click('#btn-training');
+      await hybrid.page.waitForTimeout(120);
+      await hybrid.frame.click('#btn-css-start');
+      await hybrid.page.waitForTimeout(120);
+      await hybrid.frame.locator('#stage-grid button').first().click();
+      await hybrid.frame.waitForSelector('#screen-hud:not([hidden])');
+      await hybrid.page.waitForTimeout(200);
+      await hybrid.frame.evaluate(() => {
+        window.dispatchEvent(new Event('touchstart'));
+        window.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'touch' }));
+        document.getElementById('btn-hud-pause').click();
+      });
+      await hybrid.frame.waitForSelector('#screen-pause:not([hidden])');
+      const hybridPause = await hybrid.frame.evaluate(() => ({
+        touchUi: document.body.dataset.touchUi,
+        touch: document.body.dataset.touch,
+        targets: ['sel-pause-train-speed', 'sel-pause-train-cpu', 'sel-pause-train-di', 'sel-pause-train-item', 'btn-pause-train-spawn', 'btn-pause-train-reset'].map((id) => ({
+          id,
+          h: Math.round(document.getElementById(id).getBoundingClientRect().height),
+        })),
+      }));
+      assert.equal(hybridPause.touchUi, '1', `Hybrid touch Pause must set data-touch-ui="1": ${JSON.stringify(hybridPause)}`);
+      assert.equal(hybridPause.touch, '0', `Paused match must still hide in-match touch overlay: ${JSON.stringify(hybridPause)}`);
+      assert.ok(hybridPause.targets.every((t) => t.h >= 44), `Hybrid touch Training Pause controls under 44px: ${JSON.stringify(hybridPause.targets)}`);
+      await hybrid.ctx.close();
+
+      // Mobile 390x844 touch checks: visible touch button SC 2.5.3 whole-token labels + >= 44px sliders, rule chips, port controls, Training Pause.
+      const a11yMob = await openFrame({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+      await a11yMob.frame.click('#btn-settings-open');
+      await a11yMob.page.waitForTimeout(100);
+      const settingsSliders = await a11yMob.frame.evaluate(() =>
+        ['inp-sfx-vol', 'inp-music-vol'].map((id) => ({ id, h: Math.round(document.getElementById(id).getBoundingClientRect().height) }))
+      );
+      assert.ok(settingsSliders.every((s) => s.h >= 44), `Settings range sliders under 44px on touch: ${JSON.stringify(settingsSliders)}`);
+      await a11yMob.frame.click('#btn-settings-back');
+
+      await a11yMob.frame.click('#btn-controller-open');
+      await a11yMob.page.waitForTimeout(100);
+      const deadzoneH = await a11yMob.frame.evaluate(() => Math.round(document.getElementById('inp-deadzone').getBoundingClientRect().height));
+      assert.ok(deadzoneH >= 44, `Controller deadzone slider under 44px on touch: ${deadzoneH}`);
+      await a11yMob.frame.click('#btn-controller-back');
+
+      await a11yMob.frame.click('#btn-vs-mode');
+      await a11yMob.page.waitForTimeout(150);
+      const cssTouchTargets = await a11yMob.frame.evaluate(() => {
+        const chips = Array.from(document.querySelectorAll('#css-rules-bar .rule-chip select')).map((el) => ({
+          id: el.id,
+          w: Math.round(el.getBoundingClientRect().width),
+          h: Math.round(el.getBoundingClientRect().height),
+        }));
+        const ports = Array.from(document.querySelectorAll('#css-ports .port-controls button, #css-ports .port-controls select')).map((el) => ({
+          text: (el.textContent || el.value || '').trim().slice(0, 12),
+          h: Math.round(el.getBoundingClientRect().height),
+        }));
+        return { chips, ports };
+      });
+      assert.ok(cssTouchTargets.chips.length >= 6 && cssTouchTargets.chips.every((c) => c.w >= 44 && c.h >= 44),
+        `CSS rule-chip selects under 44x44px on 390x844 touch: ${JSON.stringify(cssTouchTargets.chips)}`);
+      assert.ok(cssTouchTargets.ports.length >= 4 && cssTouchTargets.ports.every((p) => p.h >= 44),
+        `CSS port-controls under 44px on 390x844 touch: ${JSON.stringify(cssTouchTargets.ports)}`);
+      await a11yMob.frame.click('#btn-css-back');
+
+      await a11yMob.frame.click('#btn-training');
+      await a11yMob.page.waitForTimeout(120);
+      await a11yMob.frame.click('#btn-css-start');
+      await a11yMob.page.waitForTimeout(120);
+      await a11yMob.frame.locator('#stage-grid button').first().click();
+      await a11yMob.frame.waitForSelector('#screen-hud:not([hidden])');
+      await a11yMob.page.waitForTimeout(250);
+      // Verify visible touch action buttons satisfy SC 2.5.3 Label in Name with strict word/token matching.
+      const visibleTouchLabels = await a11yMob.frame.evaluate(() => {
+        const tc = document.getElementById('touch-controls');
+        const norm = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        return {
+          visible: Boolean(tc && !tc.hidden),
+          buttons: Array.from(document.querySelectorAll('#touch-controls .touch-btn')).map((btn) => {
+            const text = norm(btn.textContent);
+            const label = norm(btn.getAttribute('aria-label'));
+            const esc = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const matches = Boolean(text && new RegExp(`(?:^|\\s)${esc}(?:\\s|$)`).test(label));
+            const r = btn.getBoundingClientRect();
+            return { text, label, matches, visible: r.width >= 44 && r.height >= 44 };
+          }),
+        };
+      });
+      assert.equal(visibleTouchLabels.visible, true, 'Touch controls must be visible during mobile touch match');
+      assert.equal(visibleTouchLabels.buttons.length, 7, 'Expected 7 visible touch action buttons');
+      assert.ok(visibleTouchLabels.buttons.every((b) => b.visible && b.matches),
+        `Visible touch button failed SC 2.5.3 whole-token Label in Name or size check: ${JSON.stringify(visibleTouchLabels.buttons)}`);
+
+      await a11yMob.frame.click('#btn-hud-pause');
+      await a11yMob.frame.waitForSelector('#screen-pause:not([hidden])');
+      const pauseTrainTargets = await a11yMob.frame.evaluate(() =>
+        ['sel-pause-train-speed', 'sel-pause-train-cpu', 'sel-pause-train-di', 'sel-pause-train-item', 'btn-pause-train-spawn', 'btn-pause-train-reset'].map((id) => ({
+          id,
+          h: Math.round(document.getElementById(id).getBoundingClientRect().height),
+        }))
+      );
+      assert.ok(pauseTrainTargets.every((t) => t.h >= 44),
+        `Training Pause controls under 44px on 390x844 touch: ${JSON.stringify(pauseTrainTargets)}`);
+      await a11yMob.ctx.close();
+
+      console.log('PASS: B12 live QA WCAG 2.1 AA & touch-target regressions verified (<main> landmark, 7/7 visible touch SC 2.5.3 token labels, real ArrowDown scroll + Enter no-op + idle-pad focus on Bio/Results, hybrid + mobile >=44px controls)');
+    }
+
     assert.equal(externalRequests.length, 0, `Unexpected external network requests: ${externalRequests.join(', ')}`);
     assert.equal(errors.length, 0, `Browser errors detected:\n${errors.join('\n')}`);
     console.log('PASS: Zero external network requests and zero console/page errors!');

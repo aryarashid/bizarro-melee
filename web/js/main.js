@@ -440,6 +440,7 @@ function updateTouchVisibility() {
   const visible = Boolean(inPlay && showTouch);
   tc.hidden = !visible;
   document.body.dataset.touch = visible ? '1' : '0';
+  document.body.dataset.touchUi = showTouch ? '1' : '0';
   syncKeyboardCue();
 }
 
@@ -2156,6 +2157,11 @@ function getActiveScreenEl() {
   return id ? $(id) : null;
 }
 
+function isFocusedScrollRegion(el) {
+  const root = getActiveScreenEl();
+  return Boolean(el && root && root.contains(el) && el.matches?.('[role="region"][tabindex="0"]'));
+}
+
 function getFocusableInActiveScreen() {
   const root = getActiveScreenEl();
   if (!root || root.hidden) return [];
@@ -2321,10 +2327,18 @@ function handleGamepadMenus() {
   }
   updatePadHintBar(Boolean(nav.connected), nav.padName || '', nav.padCount || 0);
   if (!nav.connected && !nav.keyboardActive) return;
-  if (!app.padFocusEl || !getFocusableInActiveScreen().includes(app.padFocusEl)) {
+  const activeEl = document.activeElement;
+  const focusedScrollRegion = isFocusedScrollRegion(activeEl);
+  const anyPerPortAct = Boolean(
+    Array.isArray(nav.perPort) && nav.perPort.some((a) => a && (a.up || a.down || a.left || a.right || a.confirm || a.back || a.alt || a.start || a.lb || a.rb || a.select))
+  );
+  const hasMenuAction = Boolean(
+    nav.up || nav.down || nav.left || nav.right || nav.confirm || nav.back || nav.start || nav.alt || nav.lb || nav.rb || anyPerPortAct
+  );
+  if (focusedScrollRegion && !hasMenuAction) return;
+  if (!focusedScrollRegion && (!app.padFocusEl || !getFocusableInActiveScreen().includes(app.padFocusEl))) {
     // Start from the control the player already focused (Tab or click), if it is on this screen.
-    const active = document.activeElement;
-    if (active && getFocusableInActiveScreen().includes(active)) setPadFocus(active);
+    if (activeEl && getFocusableInActiveScreen().includes(activeEl)) setPadFocus(activeEl);
     else focusDefaultForScreen();
   }
 
@@ -2451,6 +2465,10 @@ function handleGamepadMenus() {
         }
         continue;
       }
+      if (padSlot === 0 && focusedScrollRegion && activeEl === $('css-bio-panel')) {
+        if (act.up || act.down) activeEl.scrollBy({ top: act.down ? 64 : -64 });
+        if (act.up || act.down || act.confirm) continue;
+      }
 
       if (act.back) {
         if (cur.locked) {
@@ -2483,6 +2501,9 @@ function handleGamepadMenus() {
         changed = true;
         const tileEl = $('css-grid')?.children?.[randIdx];
         try { tileEl?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch {}
+        if (padSlot === 0 && focusedScrollRegion && activeEl === $('css-bio-panel') && tileEl) {
+          setPadFocus(tileEl);
+        }
         continue;
       }
 
@@ -2526,6 +2547,9 @@ function handleGamepadMenus() {
         changed = true;
         const tileEl = $('css-grid')?.children?.[next];
         try { tileEl?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch {}
+        if (padSlot === 0 && focusedScrollRegion && activeEl === $('css-bio-panel') && tileEl) {
+          setPadFocus(tileEl);
+        }
       }
     }
 
@@ -2635,6 +2659,14 @@ function handleGamepadMenus() {
     const next = tabs[(curIdx + (nav.rb ? 1 : tabs.length - 1)) % tabs.length];
     if (next) next.click();
     return;
+  }
+
+  if (focusedScrollRegion && !activeEl.classList.contains('bio-open')) {
+    if ((nav.up || nav.down) && !nav.keyboardActive) {
+      activeEl.scrollBy({ top: nav.down ? 64 : -64 });
+      return;
+    }
+    if (nav.confirm) return;
   }
 
   // Handle left/right directly on focused <select> or <input type="range">

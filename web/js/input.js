@@ -398,6 +398,16 @@ export class InputManager {
       }
       if (this.menuMode) {
         if (!MENU_NAV_KEYS.has(code)) return;
+        // Read-only keyboard-scrollable regions (e.g. Fighter Bio, Results breakdown) use native
+        // arrow scrolling and ignore Enter so confirm cannot accidentally activate another control.
+        if (target?.matches?.('[role="region"][tabindex="0"]:not(.bio-open)')) {
+          if ((code === 'Escape' || code === 'Backspace') && !event.repeat) {
+            this.activeMode = 'keyboard';
+            this.kbMenuQueue.push('back');
+            event.preventDefault();
+          }
+          return;
+        }
         // Enter and Up/Down go through the menu queue even on a focused button or select, so they act on
         // the highlighted control (which main.js keeps focused) and a held Enter doesn't repeat-click.
         if (code === 'Enter' && target?.closest?.('a[href]')) return;
