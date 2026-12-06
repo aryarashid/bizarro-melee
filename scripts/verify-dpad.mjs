@@ -2479,13 +2479,15 @@ async function runControllerScreenBrowserChecks(openFrame, gameUrl) {
       Object.defineProperty(navigator, 'getGamepads', { value: () => [mk(), null, null, null], configurable: true });
     });
     await s.frame.locator('#btn-controller-open').click();
-    await s.page.waitForTimeout(200);
+    await s.frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const row = (label) => s.frame.locator('#ctrl-rebind-list button', { hasText: label });
     await row('Attack (A)').click();
     await s.frame.evaluate(() => { window.__mockPad.pressed = [1]; });
-    await s.page.waitForTimeout(200);
+    await s.frame.waitForFunction((k) => {
+      try { return Array.isArray(JSON.parse(localStorage.getItem(k) || 'null')?.padBinds?.attack); } catch { return false; }
+    }, CTRL_KEY, { timeout: 3000 }).catch(() => {});
     await s.frame.evaluate(() => { window.__mockPad.pressed = []; });
-    await s.page.waitForTimeout(200);
+    await s.frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const cfg = JSON.parse(await s.frame.evaluate((k) => localStorage.getItem(k), CTRL_KEY) || 'null');
     assert.deepEqual(cfg?.padBinds?.attack, [1], 'Pressing B while Attack is listening binds B to Attack');
     assert.deepEqual(cfg.padBinds.special, [0], 'B is still bound to Special after rebinding it to Attack (Special should swap to A)');
@@ -5351,11 +5353,14 @@ async function runBrowserProof() {
       window.__mockGamepads[2].axes[0] = 0.95;  // P3 right
       window.__mockGamepads[3].axes[0] = -0.95; // P4 left
     });
-    await mpPage.waitForTimeout(140);
+    await mpPage.waitForFunction((before) => {
+      const cur = Array.from(document.querySelectorAll('#css-ports .port-card .port-fighter')).map((el) => el.textContent);
+      return cur.length === 4 && cur.every((name, i) => name !== before[i]);
+    }, beforePickIds, { timeout: 3000 }).catch(() => {});
     await mpPage.evaluate(() => {
       for (const p of window.__mockGamepads) { p.axes[0] = 0; p.axes[1] = 0; }
     });
-    await mpPage.waitForTimeout(80);
+    await mpPage.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const afterPickIds = await mpPage.evaluate(() =>
       Array.from(document.querySelectorAll('#css-ports .port-card .port-fighter')).map((el) => el.textContent)
     );
@@ -5369,14 +5374,14 @@ async function runBrowserProof() {
       window.__mockGamepads[2].buttons[1] = { pressed: true, value: 1 };
       window.__mockGamepads[3].buttons[0] = { pressed: true, value: 1 };
     });
-    await mpPage.waitForTimeout(120);
+    await mpPage.waitForFunction(() => document.querySelectorAll('#css-ports .port-card.locked').length === 4, null, { timeout: 3000 }).catch(() => {});
     await mpPage.evaluate(() => {
       window.__mockGamepads[0].buttons[0] = { pressed: false, value: 0 };
       window.__mockGamepads[1].buttons[1] = { pressed: false, value: 0 };
       window.__mockGamepads[2].buttons[1] = { pressed: false, value: 0 };
       window.__mockGamepads[3].buttons[0] = { pressed: false, value: 0 };
     });
-    await mpPage.waitForTimeout(80);
+    await mpPage.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const lockedState = await mpPage.evaluate(() => ({
       lockedCount: document.querySelectorAll('#css-ports .port-card.locked').length,
       readyVisible: !document.getElementById('css-ready-banner')?.hidden,
@@ -5387,9 +5392,9 @@ async function runBrowserProof() {
     assert.equal(lockedState.screen, 'css', 'Locking in stays on CSS until Start is pressed');
     // Pad 2 presses Cancel (DualSense HID Circle = button 2) -> ONLY P2 unlocks, stays on CSS!
     await mpPage.evaluate(() => { window.__mockGamepads[1].buttons[2] = { pressed: true, value: 1 }; });
-    await mpPage.waitForTimeout(110);
+    await mpPage.waitForFunction(() => document.querySelectorAll('#css-ports .port-card.locked').length === 3, null, { timeout: 3000 }).catch(() => {});
     await mpPage.evaluate(() => { window.__mockGamepads[1].buttons[2] = { pressed: false, value: 0 }; });
-    await mpPage.waitForTimeout(80);
+    await mpPage.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const afterP2Cancel = await mpPage.evaluate(() => ({
       lockedPorts: Array.from(document.querySelectorAll('#css-ports .port-card.locked')).map((el) => Number(el.dataset.port)),
       readyVisible: !document.getElementById('css-ready-banner')?.hidden,
@@ -5400,18 +5405,18 @@ async function runBrowserProof() {
     assert.equal(afterP2Cancel.screen, 'css', 'Pad 2 cancel must NOT exit CSS to Title');
     // Pad 2 re-locks, then Pad 1 presses Start (button 9) -> advances directly to Stage Select
     await mpPage.evaluate(() => { window.__mockGamepads[1].buttons[1] = { pressed: true, value: 1 }; });
-    await mpPage.waitForTimeout(110);
+    await mpPage.waitForFunction(() => document.querySelectorAll('#css-ports .port-card.locked').length === 4, null, { timeout: 3000 }).catch(() => {});
     await mpPage.evaluate(() => {
       window.__mockGamepads[1].buttons[1] = { pressed: false, value: 0 };
       window.__mockGamepads[0].buttons[9] = { pressed: true, value: 1 };
     });
-    await mpPage.waitForTimeout(130);
+    await mpPage.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'stage', null, { timeout: 3000 }).catch(() => {});
     await mpPage.evaluate(() => { window.__mockGamepads[0].buttons[9] = { pressed: false, value: 0 }; });
     const stageAfterStart = await mpPage.evaluate(() => window.__BIZARRO_MELEE__.getState().screen);
     assert.equal(stageAfterStart, 'stage', `Pressing Start with all 4 pads ready must advance to Stage Select, got "${stageAfterStart}"`);
     // Returning from Stage Select to CSS must preserve all 4 players' chosen fighters while unlocking tokens
     await mpPage.locator('#btn-stage-back').click();
-    await mpPage.waitForTimeout(100);
+    await mpPage.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'css', null, { timeout: 3000 }).catch(() => {});
     const backCssPicks = await mpPage.evaluate(() => ({
       screen: window.__BIZARRO_MELEE__.getState().screen,
       names: Array.from(document.querySelectorAll('#css-ports .port-card .port-fighter')).map((el) => el.textContent),
@@ -5439,7 +5444,10 @@ async function runBrowserProof() {
       window.__mockGamepads[2].axes[0] = 0.95;
       window.__mockGamepads[3].axes[0] = -0.95;
     });
-    await mpPage.waitForTimeout(450);
+    await mpPage.waitForFunction((b) => {
+      const f = window.__BIZARRO_MELEE__.getMatch()?.fighters;
+      return f && f[0].x > b[0].x + 25 && f[1].x < b[1].x - 25 && f[2].x > b[2].x + 25 && f[3].x < b[3].x - 25;
+    }, before4p, { timeout: 5000 }).catch(() => {});
     const after4p = await mpPage.evaluate(() => window.__BIZARRO_MELEE__.getMatch().fighters.map((f) => ({
       port: f.port, x: f.x, y: f.y,
     })));
@@ -5453,7 +5461,7 @@ async function runBrowserProof() {
       for (const p of window.__mockGamepads) p.axes[0] = 0;
       window.__mockGamepads[2].buttons[9] = { pressed: true, value: 1 };
     });
-    await mpPage.waitForTimeout(150);
+    await mpPage.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'pause', null, { timeout: 3000 }).catch(() => {});
     const pause4p = await mpPage.evaluate(() => ({
       screen: window.__BIZARRO_MELEE__.getState().screen,
       readout: document.getElementById('pause-tech-readout')?.textContent || '',
