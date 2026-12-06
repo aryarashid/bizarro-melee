@@ -4587,6 +4587,212 @@ async function runBrowserProof() {
       console.log(`PASS: Wave-6 Design/HUD/A11y verified (200% text Training/HomeRun/Pause 0 overlap & ${pause200.overflowX}px overflow; 320x256 splash/cue & 4P ${hud320[0].w}px cards; 568x320 touch 4P clear; pad-hint-bar clear; forced-colors timer/banner/winner/disabled; Online Escape; reduced-motion freeze/no-flash; 4P port ARIA)`);
     }
 
+    // B9. HUD stacking, short-landscape intro clearance, narrow Training top-bar, contrast & ARIA:
+    //     1) #screen-hud isolates its internal z-index layers (Training bar z:4, Tech feed z:15) inside
+    //        a stacking context strictly below .screen-modal (Pause z:20), while staying below #pad-hint-bar (z:40).
+    //     2) Short landscape (640x360, keyboard & touch): intro #hud-vs-splash stays clear of #hud-training-bar,
+    //        #hud-homerun, #hud-fighters, and touch action buttons (.touch-sh / .touch-buttons).
+    //     3) Narrow viewports (480x800 non-touch & 390x844 touch live/paused): Training top-bar right buttons
+    //        never overlap #hud-timer.
+    //     4) Primary CTA (.btn-primary), mode badge (.mode-badge), and ready banner (.css-ready-banner) hit
+    //        >= 4.5:1 WCAG AA contrast on every gradient stop, and #touch-stick-zone / #hud-banner / hitbox
+    //        toggle buttons expose valid ARIA roles/attributes.
+    {
+      // 1) Pause modal stacking order, WCAG AA contrast, and ARIA semantics on desktop (1280x800)
+      const d9 = await openFrame({ viewport: { width: 1280, height: 800 } });
+      const initialAria = await d9.frame.evaluate(() => ({
+        stickRole: document.getElementById('touch-stick-zone')?.getAttribute('role'),
+        stickRoledesc: document.getElementById('touch-stick-zone')?.getAttribute('aria-roledescription'),
+        bannerRole: document.getElementById('hud-banner')?.getAttribute('role'),
+        bannerLive: document.getElementById('hud-banner')?.getAttribute('aria-live'),
+        bannerAtomic: document.getElementById('hud-banner')?.getAttribute('aria-atomic'),
+        hudHbPressed: document.getElementById('btn-hud-hitboxes')?.getAttribute('aria-pressed'),
+        pauseHbPressed: document.getElementById('btn-pause-hitboxes')?.getAttribute('aria-pressed'),
+      }));
+      assert.equal(initialAria.stickRole, 'group', `#touch-stick-zone must have a valid ARIA role: ${JSON.stringify(initialAria)}`);
+      assert.equal(initialAria.stickRoledesc, 'virtual joystick', `#touch-stick-zone must expose aria-roledescription: ${JSON.stringify(initialAria)}`);
+      assert.equal(initialAria.bannerRole, 'status', `#hud-banner must expose role="status": ${JSON.stringify(initialAria)}`);
+      assert.equal(initialAria.bannerLive, 'polite', `#hud-banner must expose aria-live="polite": ${JSON.stringify(initialAria)}`);
+      assert.equal(initialAria.bannerAtomic, 'true', `#hud-banner must expose aria-atomic="true": ${JSON.stringify(initialAria)}`);
+      assert.equal(initialAria.hudHbPressed, 'false', `#btn-hud-hitboxes should start with aria-pressed="false"`);
+      assert.equal(initialAria.pauseHbPressed, 'false', `#btn-pause-hitboxes should start with aria-pressed="false"`);
+
+      await d9.frame.click('#btn-vs-mode');
+      await d9.page.waitForTimeout(80);
+      const ctaContrasts = await d9.frame.evaluate(() => {
+        const ready = document.getElementById('css-ready-banner');
+        const wasHidden = ready.hidden;
+        ready.hidden = false;
+        const parse = (s) => {
+          const m = s?.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+          return m ? { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] } : null;
+        };
+        const blend = (fg, bg) => ({
+          r: fg.r * fg.a + bg.r * (1 - fg.a),
+          g: fg.g * fg.a + bg.g * (1 - fg.a),
+          b: fg.b * fg.a + bg.b * (1 - fg.a),
+          a: 1,
+        });
+        const lum = (c) => {
+          const [r, g, b] = [c.r, c.g, c.b].map((v) => {
+            const x = v / 255;
+            return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const ratio = (a, b) => {
+          const l1 = lum(a), l2 = lum(b);
+          return +((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)).toFixed(2);
+        };
+        const darkBackdrop = { r: 16, g: 14, b: 34, a: 1 };
+        const res = ['#btn-css-start', '#css-mode-badge', '#css-ready-banner'].map((sel) => {
+          const st = getComputedStyle(document.querySelector(sel));
+          const fg = parse(st.color);
+          const stops = [...st.backgroundImage.matchAll(/rgba?\(\d+,\s*\d+,\s*\d+(?:,\s*[\d.]+)?\)/g)]
+            .map((m) => blend(parse(m[0]), darkBackdrop));
+          const ratios = stops.map((s) => ratio(fg, s));
+          return { sel, minRatio: Math.min(...ratios), ratios };
+        });
+        ready.hidden = wasHidden;
+        return res;
+      });
+      for (const c of ctaContrasts) {
+        assert.ok(c.ratios.length >= 2 && c.minRatio >= 4.5,
+          `WCAG AA contrast failure on ${c.sel}: ${JSON.stringify(c)}`);
+      }
+
+      // Pause modal stacking context strictly above #screen-hud (isolating Training bar & Tech feed)
+      await d9.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('training', 'arguefield'));
+      await d9.page.waitForTimeout(100);
+      await d9.frame.click('#btn-hud-pause');
+      await d9.page.waitForTimeout(80);
+      const stackZ = await d9.frame.evaluate(() => {
+        const z = (id) => getComputedStyle(document.getElementById(id)).zIndex;
+        return {
+          hud: z('screen-hud'),
+          pause: z('screen-pause'),
+          padHint: z('pad-hint-bar'),
+        };
+      });
+      assert.ok(
+        stackZ.hud !== 'auto' && stackZ.pause !== 'auto' && stackZ.padHint !== 'auto'
+        && Number(stackZ.hud) < Number(stackZ.pause) && Number(stackZ.pause) < Number(stackZ.padHint),
+        `#screen-hud must form a stacking context below #screen-pause and #pad-hint-bar: ${JSON.stringify(stackZ)}`
+      );
+      await d9.ctx.close();
+
+      // 2) Short landscape (640x360 kb & touch, plus 568x320 touch): VS splash clear of Training bar,
+      //    Home-Run/Multi-Man meter, fighters, and touch controls (with pinned introTimer so timing never flakes).
+      const pinIntroAndCheck = async (sl, topElId, expectTouch) => {
+        await sl.frame.evaluate(() => {
+          const m = window.__BIZARRO_MELEE__.getMatch();
+          if (m) { m.status = 'intro'; m.introTimer = 90; }
+        });
+        await sl.frame.waitForFunction(() => {
+          const sp = document.getElementById('hud-vs-splash');
+          return sp && !sp.hidden && sp.getBoundingClientRect().height > 0;
+        }, { timeout: 3000 });
+        return sl.frame.evaluate(({ topElId: tid, expectTouch: et }) => {
+          const sp = document.getElementById('hud-vs-splash');
+          const vs = sp.getBoundingClientRect();
+          const topEl = document.getElementById(tid);
+          const topR = topEl.getBoundingClientRect();
+          const fighters = document.getElementById('hud-fighters').getBoundingClientRect();
+          const hit = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1
+            && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+          let touchHidden = true;
+          let overlapsTouch = false;
+          if (et) {
+            const tc = document.getElementById('touch-controls');
+            touchHidden = !tc || tc.hidden;
+            if (!touchHidden) {
+              const stick = document.getElementById('touch-stick-zone').getBoundingClientRect();
+              const tbtns = document.querySelector('.touch-buttons').getBoundingClientRect();
+              overlapsTouch = hit(vs, stick) || hit(vs, tbtns);
+            }
+          }
+          return {
+            vsHidden: sp.hidden,
+            vsW: Math.round(vs.width),
+            topHidden: topEl.hidden,
+            topB: Math.round(topR.bottom),
+            vsT: Math.round(vs.top),
+            vsB: Math.round(vs.bottom),
+            fT: Math.round(fighters.top),
+            touchHidden,
+            overlapsTouch,
+          };
+        }, { topElId, expectTouch });
+      };
+
+      for (const hasTouch of [false, true]) {
+        const tag = hasTouch ? '640x360-touch' : '640x360-kb';
+        const sl = await openFrame({ viewport: { width: 640, height: 360 }, hasTouch, isMobile: hasTouch });
+        await sl.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('training', 'arguefield'));
+        const tr = await pinIntroAndCheck(sl, 'hud-training-bar', hasTouch);
+        assert.ok(!tr.vsHidden && tr.vsW > 0 && !tr.topHidden && tr.vsT >= tr.topB && tr.vsB <= tr.fT
+          && (!hasTouch || (!tr.touchHidden && !tr.overlapsTouch)),
+          `${tag} Training VS splash collision: ${JSON.stringify(tr)}`);
+
+        await sl.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('homerun'));
+        const hr = await pinIntroAndCheck(sl, 'hud-homerun', hasTouch);
+        assert.ok(!hr.vsHidden && hr.vsW > 0 && !hr.topHidden && hr.vsT >= hr.topB && hr.vsB <= hr.fT
+          && (!hasTouch || (!hr.touchHidden && !hr.overlapsTouch)),
+          `${tag} Home-Run VS splash collision: ${JSON.stringify(hr)}`);
+
+        await sl.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('multiman', 'arguefield'));
+        const mm = await pinIntroAndCheck(sl, 'hud-homerun', hasTouch);
+        assert.ok(!mm.vsHidden && mm.vsW > 0 && !mm.topHidden && mm.vsT >= mm.topB && mm.vsB <= mm.fT
+          && (!hasTouch || (!mm.touchHidden && !mm.overlapsTouch)),
+          `${tag} Multi-Man VS splash collision: ${JSON.stringify(mm)}`);
+
+        if (hasTouch) {
+          await sl.frame.evaluate(() => {
+            window.__BIZARRO_MELEE__.setTeamBattle(false, 4);
+            window.__BIZARRO_MELEE__.startMode('vs-stock', 'arguefield');
+          });
+          const fp = await pinIntroAndCheck(sl, 'hud-timer', true);
+          assert.ok(!fp.vsHidden && fp.vsW > 0 && !fp.touchHidden && !fp.overlapsTouch && fp.vsT >= fp.topB && fp.vsB <= fp.fT,
+            `${tag} 4P VS splash collision: ${JSON.stringify(fp)}`);
+        }
+        await sl.ctx.close();
+      }
+
+      // Also verify 568x320 touch Training intro stays clear of Training bar, stick, and touch buttons
+      const sl568 = await openFrame({ viewport: { width: 568, height: 320 }, hasTouch: true, isMobile: true });
+      await sl568.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('training', 'arguefield'));
+      const tr568 = await pinIntroAndCheck(sl568, 'hud-training-bar', true);
+      assert.ok(!tr568.vsHidden && tr568.vsW > 0 && !tr568.topHidden && !tr568.touchHidden
+        && tr568.vsT >= tr568.topB && tr568.vsB <= tr568.fT && !tr568.overlapsTouch,
+        `568x320-touch Training VS splash collision: ${JSON.stringify(tr568)}`);
+      await sl568.ctx.close();
+
+      // 3) Narrow Training Lab top bar (480x800 & 640x360 non-touch, 390x844 touch live + paused) never overlaps #hud-timer or Training bar
+      for (const [w, h, hasTouch] of [[480, 800, false], [640, 360, false], [390, 844, true]]) {
+        const nw = await openFrame({ viewport: { width: w, height: h }, hasTouch, isMobile: hasTouch });
+        await nw.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('training', 'arguefield'));
+        await nw.page.waitForTimeout(100);
+        const checkTop = () => nw.frame.evaluate(() => {
+          const top = document.querySelector('.hud-top').getBoundingClientRect();
+          const bar = document.getElementById('hud-training-bar').getBoundingClientRect();
+          const t = document.getElementById('hud-timer').getBoundingClientRect();
+          const r = document.querySelector('.hud-top-right').getBoundingClientRect();
+          return { topB: Math.round(top.bottom), barT: Math.round(bar.top), timerR: Math.round(t.right), rightL: Math.round(r.left) };
+        });
+        const liveTop = await checkTop();
+        assert.ok(liveTop.rightL >= liveTop.timerR && liveTop.barT >= liveTop.topB,
+          `${w}x${h} live Training HUD top overlap: ${JSON.stringify(liveTop)}`);
+        await nw.frame.click('#btn-hud-pause');
+        await nw.page.waitForTimeout(80);
+        const pausedTop = await checkTop();
+        assert.ok(pausedTop.rightL >= pausedTop.timerR && pausedTop.barT >= pausedTop.topB,
+          `${w}x${h} paused Training HUD top overlap: ${JSON.stringify(pausedTop)}`);
+        await nw.ctx.close();
+      }
+
+      console.log(`PASS: B9 HUD/UI & A11y verified (Pause stacking z:${stackZ.hud}<${stackZ.pause}<${stackZ.padHint}; 640x360 kb/touch & 568x320 touch Training/Home-Run/Multi-Man/4P VS splash clear; narrow 480px/640px/390px Training timer clear; CTA/badge contrast >= ${Math.min(...ctaContrasts.map((c) => c.minRatio))}:1; ARIA roles/live/atomic/pressed)`);
+    }
+
     // C. Denied localStorage still plays
     const noStore = await openFrame({}, true, false);
     await noStore.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
