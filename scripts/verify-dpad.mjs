@@ -4279,6 +4279,314 @@ async function runBrowserProof() {
       console.log(`PASS: Wave-5 QA verified (320px portrait touch gap=${touch320.gap}px & Results ${res320.cardsH}px; 400% zoom CSS ${css400.gridH}px; 200% text Title 0px overflow & Results ${res200H}px; forced-colors opaque/distinct; Bio overlay inert/focus; Training HUD focus release; CSS->Title focus restore & ARIA)`);
     }
 
+    // B8. Wave-6 Design/HUD/A11y regressions:
+    //     1) 200% text scaling (1280x720 @ 32px root): Training bar & tech feed clear HUD top row,
+    //        Home-Run banner clears HUD top row, and Pause (Training) has 0px horizontal overflow.
+    //     2) 400% zoom (320x256) & 568x320 touch landscape: VS splash clears keyboard cue, 4P HUD uses
+    //        2x2 grid (cards >= 130px wide), and touch landscape 4P cards stay clear of stick & buttons.
+    //     3) Gamepad hint bar reserves bottom clearance so it never overlaps CSS port cards or Results actions.
+    //     4) Forced-colors: HUD timer/banner stay opaque with border over 3D/2D canvas, Results winner/crown
+    //        are Highlight-distinct, and disabled CSS Start ("Need 2+ Teams") uses GrayText.
+    //     5) Online modal Escape works while #online-invite-link is focused; reduced-motion freezes Title
+    //        attract brawl, disables readyPulse, and suppresses damage % white-flash; 4P Teams CSS port
+    //        buttons have unique player-scoped aria-labels.
+    {
+      // 1) 200% text scaling (1280x720 @ 32px root)
+      const t6 = await openFrame({ viewport: { width: 1280, height: 720 } });
+      await t6.frame.addStyleTag({ content: 'html { font-size: 32px !important; }' });
+      await t6.page.waitForTimeout(80);
+
+      await t6.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.startMode('training', 'arguefield');
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'playing'; m.introTimer = 0; }
+        const feed = document.getElementById('hud-tech-feed');
+        if (feed) feed.innerHTML = '<div class="tech-pill">WAVEDASH</div>';
+      });
+      await t6.page.waitForTimeout(100);
+      const tr200 = await t6.frame.evaluate(() => {
+        const top = document.querySelector('.hud-top').getBoundingClientRect();
+        const bar = document.getElementById('hud-training-bar').getBoundingClientRect();
+        const feed = document.getElementById('hud-tech-feed').getBoundingClientRect();
+        return { topB: Math.round(top.bottom), barT: Math.round(bar.top), barB: Math.round(bar.bottom), feedT: Math.round(feed.top) };
+      });
+      assert.ok(tr200.barT >= tr200.topB && tr200.feedT >= tr200.barB,
+        `200% text Training HUD overlap: ${JSON.stringify(tr200)}`);
+
+      await t6.frame.click('#btn-hud-pause');
+      await t6.page.waitForTimeout(100);
+      const pause200 = await t6.frame.evaluate(() => {
+        const card = document.querySelector('#screen-pause .modal-card');
+        return { overflowX: card.scrollWidth - card.clientWidth, cardW: Math.round(card.getBoundingClientRect().width) };
+      });
+      assert.ok(pause200.overflowX <= 1, `200% text Pause Training overflows horizontally: ${JSON.stringify(pause200)}`);
+
+      await t6.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.startMode('homerun');
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'playing'; m.introTimer = 0; }
+      });
+      await t6.page.waitForTimeout(100);
+      const hr200 = await t6.frame.evaluate(() => ({
+        topB: Math.round(document.querySelector('.hud-top').getBoundingClientRect().bottom),
+        hrT: Math.round(document.getElementById('hud-homerun').getBoundingClientRect().top),
+      }));
+      assert.ok(hr200.hrT >= hr200.topB, `200% text Home-Run HUD overlaps top bar: ${JSON.stringify(hr200)}`);
+
+      // Also verify 1920x1080 @ 32px root (where 3vw timer scales past 1.35rem)
+      await t6.page.setViewportSize({ width: 1920, height: 1080 });
+      await t6.page.waitForTimeout(80);
+      const hr1920 = await t6.frame.evaluate(() => ({
+        topB: Math.round(document.querySelector('.hud-top').getBoundingClientRect().bottom),
+        hrT: Math.round(document.getElementById('hud-homerun').getBoundingClientRect().top),
+      }));
+      assert.ok(hr1920.hrT >= hr1920.topB, `1920x1080 200% text Home-Run HUD overlaps top bar: ${JSON.stringify(hr1920)}`);
+      await t6.ctx.close();
+
+      // 2a) 400% zoom (320x256) Quick Fight splash/cue + 4P HUD 2x2 grid
+      const z6 = await openFrame({ viewport: { width: 320, height: 256 } });
+      await z6.frame.click('#btn-quick-fight');
+      await z6.page.waitForTimeout(80);
+      const splash320 = await z6.frame.evaluate(() => {
+        const sp = document.getElementById('hud-vs-splash');
+        const cue = document.getElementById('hud-kb-cue');
+        const sr = sp.getBoundingClientRect();
+        const cr = cue.getBoundingClientRect();
+        const topB = Math.round(document.querySelector('.hud-top').getBoundingClientRect().bottom);
+        return {
+          splashHidden: sp.hidden,
+          splashH: Math.round(sr.height),
+          splashT: Math.round(sr.top),
+          splashB: Math.round(sr.bottom),
+          cueHidden: cue.hidden,
+          cueH: Math.round(cr.height),
+          cueT: Math.round(cr.top),
+          topB,
+        };
+      });
+      assert.ok(!splash320.splashHidden && splash320.splashH > 0 && !splash320.cueHidden && splash320.cueH > 0
+        && splash320.splashT >= splash320.topB && splash320.splashB <= splash320.cueT,
+        `320x256 VS Splash missing or overlaps top/keyboard cue: ${JSON.stringify(splash320)}`);
+
+      await z6.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.setTeamBattle(false, 4);
+        window.__BIZARRO_MELEE__.startMode('vs-stock', 'final-obligation');
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'playing'; m.introTimer = 0; }
+      });
+      await z6.page.waitForTimeout(100);
+      const hud320 = await z6.frame.evaluate(() => [...document.querySelectorAll('.hud-card')].map((c) => ({
+        w: Math.round(c.getBoundingClientRect().width),
+        metaW: Math.round(c.querySelector('.hud-card-meta').getBoundingClientRect().width),
+        overflowX: c.scrollWidth - c.clientWidth,
+      })));
+      assert.ok(hud320.length === 4 && hud320.every((c) => c.w >= 130 && c.metaW >= 70 && c.overflowX <= 1),
+        `320x256 4P HUD cards crushed/overflowing: ${JSON.stringify(hud320)}`);
+      await z6.ctx.close();
+
+      // 2b) 568x320 touch landscape 4P HUD clearance
+      const tl6 = await openFrame({ viewport: { width: 568, height: 320 }, hasTouch: true, isMobile: true });
+      await tl6.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.setTeamBattle(false, 4);
+        window.__BIZARRO_MELEE__.startMode('vs-stock', 'final-obligation');
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'playing'; m.introTimer = 0; }
+      });
+      await tl6.page.waitForTimeout(140);
+      const tlCards = await tl6.frame.evaluate(() => {
+        const stick = document.getElementById('touch-stick-zone').getBoundingClientRect();
+        const tbtns = document.querySelector('.touch-buttons').getBoundingClientRect();
+        const cards = [...document.querySelectorAll('.hud-card')].map((c) => {
+          const r = c.getBoundingClientRect();
+          return { l: Math.round(r.left), r: Math.round(r.right), w: Math.round(r.width) };
+        });
+        return { stickR: Math.round(stick.right), tbtnsL: Math.round(tbtns.left), cards };
+      });
+      assert.ok(tlCards.cards.every((c) => c.l >= tlCards.stickR && c.r <= tlCards.tbtnsL),
+        `568x320 touch landscape 4P HUD overlaps touch controls: ${JSON.stringify(tlCards)}`);
+      await tl6.ctx.close();
+
+      // 3) Gamepad hint bar clearance on CSS & Results (real mocked gamepad)
+      const gp6 = await openFrame({ viewport: { width: 1280, height: 720 } });
+      await gp6.frame.evaluate(() => {
+        const btns = Array.from({ length: 16 }, () => ({ pressed: false, touched: false, value: 0 }));
+        const pad = { id: 'Xbox Wireless Controller (STANDARD GAMEPAD)', index: 0, connected: true, mapping: 'standard', axes: [0, 0, 0, 0], buttons: btns, timestamp: 1 };
+        Object.defineProperty(navigator, 'getGamepads', { value: () => [pad], configurable: true });
+      });
+      await gp6.frame.click('#btn-vs-mode');
+      await gp6.page.waitForTimeout(150);
+      const gpCss = await gp6.frame.evaluate(() => ({
+        padHintAttr: document.body.dataset.padHint,
+        barHidden: document.getElementById('pad-hint-bar').hidden,
+        barTop: Math.round(document.getElementById('pad-hint-bar').getBoundingClientRect().top),
+        portsBottom: Math.round(document.getElementById('css-ports').getBoundingClientRect().bottom),
+      }));
+      assert.equal(gpCss.padHintAttr, '1', `Expected body[data-pad-hint="1"] on CSS: ${JSON.stringify(gpCss)}`);
+      assert.ok(!gpCss.barHidden && gpCss.portsBottom <= gpCss.barTop,
+        `#pad-hint-bar overlaps #css-ports: ${JSON.stringify(gpCss)}`);
+
+      await gp6.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.startMode('vs-stock', 'final-obligation');
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        m.status = 'ended'; m.winnerPort = 0; m.endTimer = 1;
+      });
+      await gp6.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'results', { timeout: 3000 });
+      await gp6.page.waitForTimeout(120);
+      const gpRes = await gp6.frame.evaluate(() => ({
+        barHidden: document.getElementById('pad-hint-bar').hidden,
+        barTop: Math.round(document.getElementById('pad-hint-bar').getBoundingClientRect().top),
+        actionsBottom: Math.round(document.querySelector('.results-actions').getBoundingClientRect().bottom),
+      }));
+      assert.ok(!gpRes.barHidden && gpRes.actionsBottom <= gpRes.barTop,
+        `#pad-hint-bar overlaps .results-actions: ${JSON.stringify(gpRes)}`);
+      await gp6.frame.addStyleTag({ content: 'html { font-size: 32px !important; }' });
+      await gp6.page.waitForTimeout(80);
+      const gpRes200 = await gp6.frame.evaluate(() => ({
+        barTop: Math.round(document.getElementById('pad-hint-bar').getBoundingClientRect().top),
+        actionsBottom: Math.round(document.querySelector('.results-actions').getBoundingClientRect().bottom),
+      }));
+      assert.ok(gpRes200.actionsBottom <= gpRes200.barTop,
+        `200% text #pad-hint-bar overlaps .results-actions: ${JSON.stringify(gpRes200)}`);
+      await gp6.ctx.close();
+
+      // 4) Forced-colors: opaque HUD timer/banner, Results winner/crown highlight, disabled button GrayText
+      const fc6 = await openFrame({ viewport: { width: 1280, height: 720 }, forcedColors: 'active' });
+      await fc6.frame.click('#btn-vs-mode');
+      await fc6.page.waitForTimeout(80);
+      await fc6.frame.evaluate(() => window.__BIZARRO_MELEE__.setTeamBattle(true, 4));
+      await fc6.page.waitForTimeout(80);
+      const fcDisabled = await fc6.frame.evaluate(() => {
+        const enabledCol = getComputedStyle(document.getElementById('btn-css-start')).color;
+        for (let guard = 0; guard < 12; guard++) {
+          const nonRed = [...document.querySelectorAll('.team-btn')].find((b) => !b.textContent.includes('RED'));
+          if (!nonRed) break;
+          nonRed.click();
+        }
+        const start = document.getElementById('btn-css-start');
+        const cs = getComputedStyle(start);
+        return { disabled: start.disabled, enabledCol, disabledCol: cs.color, border: cs.borderColor };
+      });
+      assert.ok(fcDisabled.disabled && fcDisabled.disabledCol !== fcDisabled.enabledCol,
+        `Forced-colors disabled #btn-css-start must use distinct GrayText: ${JSON.stringify(fcDisabled)}`);
+
+      await fc6.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.setTeamBattle(false, 2);
+        window.__BIZARRO_MELEE__.startMode('vs-stock', 'final-obligation');
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'playing'; m.introTimer = 0; }
+        document.getElementById('hud-banner').hidden = false;
+      });
+      await fc6.page.waitForTimeout(100);
+      const fcHud6 = await fc6.frame.evaluate(() => {
+        const t = getComputedStyle(document.getElementById('hud-timer'));
+        const b = getComputedStyle(document.getElementById('hud-banner'));
+        return { timerBg: t.backgroundColor, timerBw: t.borderTopWidth, bannerBg: b.backgroundColor, bannerBw: b.borderTopWidth };
+      });
+      const isOpaque = (bg) => !/rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*0\s*\)/.test(bg);
+      assert.ok(isOpaque(fcHud6.timerBg) && fcHud6.timerBw !== '0px' && isOpaque(fcHud6.bannerBg) && fcHud6.bannerBw !== '0px',
+        `Forced-colors HUD timer/banner must be opaque with border: ${JSON.stringify(fcHud6)}`);
+
+      await fc6.frame.evaluate(() => {
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        m.status = 'ended'; m.winnerPort = 0; m.endTimer = 1;
+      });
+      await fc6.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'results', { timeout: 3000 });
+      const fcRes6 = await fc6.frame.evaluate(() => {
+        const cardBg = getComputedStyle(document.querySelector('.results-card-podium')).backgroundColor;
+        const winBorderW = getComputedStyle(document.querySelector('.result-stat-card.result-winner')).borderTopWidth;
+        const crownBg = getComputedStyle(document.querySelector('.result-crown')).backgroundColor;
+        return { cardBg, winBorderW, crownBg };
+      });
+      assert.ok(fcRes6.winBorderW === '3px' && fcRes6.crownBg !== fcRes6.cardBg,
+        `Forced-colors Results winner/crown must be Highlight-distinct: ${JSON.stringify(fcRes6)}`);
+
+      // Verify forced-colors bordered timer clears Training bar & Home-Run banner
+      await fc6.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.startMode('training', 'arguefield');
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'playing'; m.introTimer = 0; }
+      });
+      await fc6.page.waitForTimeout(80);
+      const fcTr = await fc6.frame.evaluate(() => ({
+        topB: Math.round(document.querySelector('.hud-top').getBoundingClientRect().bottom),
+        barT: Math.round(document.getElementById('hud-training-bar').getBoundingClientRect().top),
+      }));
+      assert.ok(fcTr.barT >= fcTr.topB, `Forced-colors Training bar overlaps bordered timer: ${JSON.stringify(fcTr)}`);
+      await fc6.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.startMode('homerun');
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'playing'; m.introTimer = 0; }
+      });
+      await fc6.page.waitForTimeout(80);
+      const fcHr = await fc6.frame.evaluate(() => ({
+        topB: Math.round(document.querySelector('.hud-top').getBoundingClientRect().bottom),
+        hrT: Math.round(document.getElementById('hud-homerun').getBoundingClientRect().top),
+      }));
+      assert.ok(fcHr.hrT >= fcHr.topB, `Forced-colors Home-Run banner overlaps bordered timer: ${JSON.stringify(fcHr)}`);
+      await fc6.ctx.close();
+
+      // 5) Online Escape from #online-invite-link, reduced-motion attract freeze + pctFlash, & CSS port ARIA
+      const rm6 = await openFrame({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' });
+      const af1 = await rm6.frame.evaluate(() => window.__BIZARRO_MELEE__.getState().attractFrame);
+      await rm6.page.waitForTimeout(250);
+      const af2 = await rm6.frame.evaluate(() => window.__BIZARRO_MELEE__.getState().attractFrame);
+      assert.equal(af1, af2, `Reduced-motion must freeze Title background attract brawl (${af1} -> ${af2})`);
+
+      // Online Escape while text input is focused
+      await rm6.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.openScreen('online');
+        document.getElementById('online-invite-wrap').hidden = false;
+        document.getElementById('online-invite-link').value = 'https://dpad.games/play/bizarro-melee?room=TEST';
+      });
+      await rm6.page.waitForTimeout(80);
+      await rm6.frame.locator('#online-invite-link').focus();
+      await rm6.page.keyboard.press('Escape');
+      await rm6.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'title', { timeout: 3000 });
+
+      // 4P Teams CSS unique player-scoped aria-labels + reduced-motion ready banner
+      await rm6.frame.click('#btn-vs-mode');
+      await rm6.page.waitForTimeout(80);
+      await rm6.frame.evaluate(() => window.__BIZARRO_MELEE__.setTeamBattle(true, 4));
+      await rm6.page.waitForTimeout(80);
+      const cssA11y6 = await rm6.frame.evaluate(() => {
+        const ready = document.getElementById('css-ready-banner');
+        ready.hidden = false;
+        const readyAnim = getComputedStyle(ready).animationName;
+        const btns = [...document.querySelectorAll('#css-ports .port-controls button')];
+        const labels = btns.map((b) => b.getAttribute('aria-label') || '');
+        const unique = new Set(labels);
+        const labelInName = btns.every((b) => {
+          const vis = (b.textContent || '').trim().toLowerCase();
+          const acc = (b.getAttribute('aria-label') || '').toLowerCase();
+          return vis && acc.includes(vis);
+        });
+        return { readyAnim, total: labels.length, uniqueCount: unique.size, allScoped: labels.every((l) => /P[1-4]/.test(l)), labelInName };
+      });
+      assert.equal(cssA11y6.readyAnim, 'none', `Reduced-motion must disable .css-ready-banner animation (${cssA11y6.readyAnim})`);
+      assert.ok(cssA11y6.total >= 11 && cssA11y6.uniqueCount === cssA11y6.total && cssA11y6.allScoped && cssA11y6.labelInName,
+        `4P Teams CSS port buttons must have unique player-scoped WCAG 2.5.3 aria-labels: ${JSON.stringify(cssA11y6)}`);
+
+      // Reduced-motion suppresses damage % white-flash on hit
+      await rm6.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.setTeamBattle(false, 2);
+        window.__BIZARRO_MELEE__.startMode('vs-stock', 'final-obligation');
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        if (m) { m.status = 'playing'; m.introTimer = 0; m.fighters[0].percent = 145; }
+      });
+      await rm6.page.waitForTimeout(80);
+      const pctColRm = await rm6.frame.evaluate(() => {
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        m.fighters[0].percent = 160;
+        return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
+          resolve(getComputedStyle(document.querySelector('.hud-pct')).color);
+        })));
+      });
+      assert.notEqual(pctColRm, 'rgb(255, 255, 255)', `Reduced-motion must suppress damage % white-flash (${pctColRm})`);
+      await rm6.ctx.close();
+
+      console.log(`PASS: Wave-6 Design/HUD/A11y verified (200% text Training/HomeRun/Pause 0 overlap & ${pause200.overflowX}px overflow; 320x256 splash/cue & 4P ${hud320[0].w}px cards; 568x320 touch 4P clear; pad-hint-bar clear; forced-colors timer/banner/winner/disabled; Online Escape; reduced-motion freeze/no-flash; 4P port ARIA)`);
+    }
+
     // C. Denied localStorage still plays
     const noStore = await openFrame({}, true, false);
     await noStore.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());

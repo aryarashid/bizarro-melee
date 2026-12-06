@@ -387,7 +387,15 @@ export class InputManager {
     this.root = null;
     this.onKeyDown = (event) => {
       const { code, target } = event;
-      if (event.ctrlKey || event.metaKey || target?.closest?.('input[type="text"], textarea, [contenteditable="true"]')) return;
+      if (event.ctrlKey || event.metaKey) return;
+      if (target?.closest?.('input[type="text"], textarea, [contenteditable="true"]')) {
+        if (this.menuMode && code === 'Escape' && !event.repeat) {
+          this.activeMode = 'keyboard';
+          this.kbMenuQueue.push('back');
+          event.preventDefault();
+        }
+        return;
+      }
       if (this.menuMode) {
         if (!MENU_NAV_KEYS.has(code)) return;
         // Enter and Up/Down go through the menu queue even on a focused button or select, so they act on
