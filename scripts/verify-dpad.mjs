@@ -1288,6 +1288,56 @@ async function runUnitTests() {
   await runSaveRetryUnitTests();
   await runReliabilityWave2UnitTests();
   await runWave6UnitTests();
+  runSiteMetadataAndSecurityUnitTests();
+}
+
+function runSiteMetadataAndSecurityUnitTests() {
+  const webDir = path.join(ROOT, 'web');
+  const indexHtml = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
+  const supportHtml = fs.readFileSync(path.join(webDir, 'support.html'), 'utf8');
+  const privacyHtml = fs.readFileSync(path.join(webDir, 'privacy.html'), 'utf8');
+  const robotsTxt = fs.readFileSync(path.join(webDir, 'robots.txt'), 'utf8');
+  const sitemapXml = fs.readFileSync(path.join(webDir, 'sitemap.xml'), 'utf8');
+  const vercelJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
+  const dependabotYml = fs.readFileSync(path.join(ROOT, '.github', 'dependabot.yml'), 'utf8');
+
+  assert.ok(robotsTxt.includes('Sitemap: https://bizarro-melee.vercel.app/sitemap.xml'), 'robots.txt must declare sitemap URL');
+  for (const loc of [
+    'https://bizarro-melee.vercel.app/',
+    'https://bizarro-melee.vercel.app/support.html',
+    'https://bizarro-melee.vercel.app/privacy.html',
+  ]) {
+    assert.ok(sitemapXml.includes(`<loc>${loc}</loc>`), `sitemap.xml missing ${loc}`);
+  }
+
+  for (const [name, html, canonical] of [
+    ['index.html', indexHtml, 'https://bizarro-melee.vercel.app/'],
+    ['support.html', supportHtml, 'https://bizarro-melee.vercel.app/support.html'],
+    ['privacy.html', privacyHtml, 'https://bizarro-melee.vercel.app/privacy.html'],
+  ]) {
+    assert.ok(html.includes('<meta name="color-scheme" content="dark">'), `${name} missing color-scheme meta`);
+    assert.ok(html.includes(`<link rel="canonical" href="${canonical}">`), `${name} missing canonical ${canonical}`);
+    assert.ok(html.includes('property="og:image:alt"'), `${name} missing og:image:alt`);
+    assert.ok(html.includes('name="twitter:image:alt"'), `${name} missing twitter:image:alt`);
+  }
+
+  const ldMatch = indexHtml.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
+  assert.ok(ldMatch, 'web/index.html missing application/ld+json structured data');
+  const ldJson = JSON.parse(ldMatch[1]);
+  assert.equal(ldJson['@type'], 'VideoGame', 'JSON-LD @type must be VideoGame');
+  assert.equal(ldJson.url, 'https://bizarro-melee.vercel.app/', 'JSON-LD url must match canonical');
+  assert.equal(ldJson.isAccessibleForFree, true, 'JSON-LD must mark game as free');
+  assert.equal(ldJson.offers?.price, '0', 'JSON-LD offer price must be 0');
+
+  const globalRule = (vercelJson.headers || []).find((r) => r.source === '/(.*)');
+  assert.ok(globalRule && Array.isArray(globalRule.headers), 'vercel.json missing /(.*) security headers rule');
+  const headerKeys = new Set(globalRule.headers.map((h) => h.key));
+  for (const key of ['X-Content-Type-Options', 'Referrer-Policy', 'X-Frame-Options', 'Permissions-Policy', 'Content-Security-Policy']) {
+    assert.ok(headerKeys.has(key), `vercel.json missing security header ${key}`);
+  }
+
+  assert.ok(dependabotYml.includes('package-ecosystem: "github-actions"'), '.github/dependabot.yml must monitor github-actions');
+  console.log('PASS: SEO metadata, JSON-LD VideoGame schema, Vercel security headers, and Dependabot config validated');
 }
 
 // Wave 6 unit tests: combat tech lockout, team/event explosive self-damage, and Training reset invariants.
