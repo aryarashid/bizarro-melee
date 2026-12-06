@@ -3199,15 +3199,15 @@ async function runBrowserProof() {
 
     // Keyboard menu navigation check (focus iframe -> ArrowRight -> VS Mode -> Enter -> CSS -> Escape -> Title)
     await desk.frame.locator('.game-title').click();
-    await desk.page.waitForTimeout(60);
+    await desk.frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await desk.page.keyboard.press('ArrowRight');
-    await desk.page.waitForTimeout(100);
+    await desk.frame.waitForFunction(() => Boolean(document.querySelector('.pad-focus')?.id), null, { timeout: 3000 });
     const kbFocused = await desk.frame.evaluate(() => document.querySelector('.pad-focus')?.id || '');
     await desk.page.keyboard.press('Enter');
-    await desk.page.waitForTimeout(120);
+    await desk.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'css', null, { timeout: 3000 });
     const kbCss = await desk.frame.evaluate(() => window.__BIZARRO_MELEE__.getState().screen);
     await desk.page.keyboard.press('Escape');
-    await desk.page.waitForTimeout(120);
+    await desk.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'title', null, { timeout: 3000 });
     const kbBack = await desk.frame.evaluate(() => window.__BIZARRO_MELEE__.getState().screen);
     assert.equal(kbFocused, 'btn-vs-mode', `Keyboard ArrowRight should focus btn-vs-mode, got "${kbFocused}"`);
     assert.equal(kbCss, 'css', `Keyboard Enter on VS Mode should open CSS, got "${kbCss}"`);
@@ -3228,7 +3228,11 @@ async function runBrowserProof() {
           active: a && a !== document.body ? a.id : '',
         };
       });
-      const press = async (key) => { await kf.page.keyboard.press(key); await kf.page.waitForTimeout(110); return focusState(); };
+      const press = async (key) => {
+        await kf.page.keyboard.press(key);
+        await kf.frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        return focusState();
+      };
       const assertOneFocus = (s, step) => {
         assert.equal(s.rings.length, 1, `${step}: expected exactly one menu ring, got ${JSON.stringify(s.rings)}`);
         assert.equal(s.active, s.rings[0], `${step}: browser focus (${s.active || 'body'}) must be on the ringed control (${s.rings[0]})`);
@@ -4959,7 +4963,10 @@ async function runBrowserProof() {
       await cs.frame.locator('#btn-quick-fight').click();
       await cs.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getMatch()?.status === 'playing', null, { timeout: 8000 });
       await cs.page.keyboard.press('KeyJ');
-      await cs.page.waitForTimeout(80);
+      await cs.frame.waitForFunction(() => {
+        const f0 = window.__BIZARRO_MELEE__.getMatch()?.fighters?.[0];
+        return Boolean(f0 && (f0.moveKey || f0.state === 'attack'));
+      }, null, { timeout: 3000 }).catch(() => {});
       const attacked = await cs.frame.evaluate(() => {
         const f0 = window.__BIZARRO_MELEE__.getMatch()?.fighters?.[0];
         return Boolean(f0 && (f0.moveKey || f0.state === 'attack'));
