@@ -2601,8 +2601,8 @@ async function runWave5BrowserChecks(openFrame) {
     await t.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
     await t.page.waitForTimeout(300);
     await endMatch(t.frame);
-    await t.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'results', null, { timeout: 5000 });
-    await t.frame.locator('#btn-results-rematch').tap();
+    await t.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'results', null, { timeout: 5000, polling: 'raf' });
+    await t.frame.locator('#btn-results-rematch').tap({ force: true });
     await t.page.waitForTimeout(100);
     assert.deepEqual(await resultsState(t.frame), { screen: 'results', sameMatch: true }, 'A tap on Rematch the moment Results opens must be ignored');
     await t.page.waitForTimeout(1000);
@@ -2615,9 +2615,9 @@ async function runWave5BrowserChecks(openFrame) {
     await m.frame.evaluate(() => window.__BIZARRO_MELEE__.startQuickMatch());
     await m.page.waitForTimeout(300);
     await endMatch(m.frame);
-    await m.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'results', null, { timeout: 5000 });
+    await m.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().screen === 'results', null, { timeout: 5000, polling: 'raf' });
     assert.ok((await m.frame.evaluate(() => window.__BIZARRO_MELEE__.getState().resultsLockMs)) > 0, 'Results lock should be active');
-    await m.frame.locator('#btn-results-title').click();
+    await m.frame.locator('#btn-results-title').click({ force: true });
     await m.page.waitForTimeout(100);
     assert.equal((await resultsState(m.frame)).screen, 'title', 'A mouse click on Results works during the lock');
     await m.ctx.close();
