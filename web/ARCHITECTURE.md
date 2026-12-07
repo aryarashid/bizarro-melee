@@ -21,8 +21,8 @@ Bizarro Melee is a standalone, offline-first 3D WebGL (with full 2D Canvas fallb
 10. **`render.js` & `fx.js`** — Full 2D Canvas fallback renderer, shared dynamic camera (`Camera2D`), VFX particle/spark/ring system, hitbox/hurtbox debug overlay, recognizable vector item icons, and 2D Victory Podium.
 11. **`portraits.js` & `stage-art.js`** — Illustrated character portrait atlas + costume tinting and 3D stage thumbnail atlas (`web/assets/portraits/*.jpg`, `web/assets/stages/*.jpg`).
 12. **`audio.js`** — Pure Web Audio procedural SFX & low-pass filtered stage-mapped 32-bar battle music (`setMusic(track, stageId)`, `setPaused(bool)`).
-13. **`dpad-sdk.js`** — Safe `dpad.games` v2 / legacy `Z2H` bridge (guarded saves, stats, achievements, leaderboards, lobbies, P2P) plus deterministic lockstep online session (`createOnlineSession`, `packOnlineInput`, `unpackOnlineInput`, `computeMatchChecksum`) with reliable `cfg`/`ack` handshake, 3-frame input delay, 4-frame redundant resend, and per-second state checksum verification.
-14. **`main.js`** — Application shell, screen router, attract mode, HUD (`setStableText` zero-churn updates), Pause + Training controls, Settings (including Screen Shake, Hit Flash, Reduced Motion), Controller Config & live tester, and `window.__BIZARRO_MELEE__` verification hook.
+13. **`dpad-sdk.js`**: Safe `dpad.games` SDK bridge (guarded saves, stats, achievements, leaderboards, lobbies, P2P) plus deterministic lockstep online session (`createOnlineSession`, `packOnlineInput`, `unpackOnlineInput`, `computeMatchChecksum`) with reliable `cfg`/`ack` handshake, 3-frame input delay, 4-frame redundant resend, and per-second state checksum verification.
+14. **`main.js`**: Application shell, screen router, attract mode, HUD (`setStableText` zero-churn updates), Pause + Training controls, Settings (including Screen Shake, Hit Flash, Reduced Motion), and Controller Config & live tester.
 
 ## Packaging & Verification
 - `scripts/build-dpad.py` builds the reproducible `dist/bizarro-melee-dpad.zip` package from the runtime allowlist.
