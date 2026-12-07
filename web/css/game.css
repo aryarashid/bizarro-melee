@@ -831,7 +831,12 @@ html, body {
   gap: 8px;
 }
 .hud-top-right { display: flex; gap: 6px; pointer-events: auto; justify-self: end; }
-.hud-top-right .btn { white-space: nowrap; }
+.hud-top-right .btn {
+  white-space: nowrap;
+  background: rgba(12, 10, 28, 0.86);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: var(--text);
+}
 .hud-pill {
   justify-self: start;
   max-width: 100%;
@@ -2513,27 +2518,27 @@ body[data-pad-hint="1"] .screen-results {
 }
 
 /* Touch play: every in-match HUD control is at least a 44px target (Pause is the only way to
-   pause without a keyboard). The taller top row pushes the overlays anchored beneath it down,
-   keeping the safe-area term. Mouse/keyboard play keeps the compact sizes. */
-body[data-touch="1"] .hud-top-right .btn {
+   pause without a keyboard). Keyed off data-touch-ui so pausing does not shrink/jump the HUD
+   behind the translucent Pause overlay. Mouse/keyboard play keeps the compact sizes. */
+body[data-touch-ui="1"] .hud-top-right .btn {
   min-width: 44px;
   min-height: 44px;
   padding: 6px 12px;
   white-space: nowrap;
 }
-body[data-touch="1"] .hud-homerun {
+body[data-touch-ui="1"] .hud-homerun {
   top: calc(max(10px, env(safe-area-inset-top)) + max(50px, calc(clamp(1.35rem, 3vw, 2rem) * 1.25 + 12px)));
 }
-body[data-touch="1"] .hud-training-bar {
+body[data-touch-ui="1"] .hud-training-bar {
   top: calc(max(10px, env(safe-area-inset-top)) + max(50px, calc(clamp(1.35rem, 3vw, 2rem) * 1.25 + 12px)));
 }
-body[data-touch="1"] .hud-training-bar .btn,
-body[data-touch="1"] .train-chip select,
+body[data-touch-ui="1"] .hud-training-bar .btn,
+body[data-touch-ui="1"] .train-chip select,
 body[data-touch-ui="1"] .pause-training-controls .btn,
 body[data-touch-ui="1"] .pause-training-controls .train-chip select {
   min-height: 44px;
 }
-body[data-touch="1"][data-mode="training"] .hud-tech-feed {
+body[data-touch-ui="1"][data-mode="training"] .hud-tech-feed {
   top: calc(max(10px, env(safe-area-inset-top)) + max(110px, calc(clamp(1.35rem, 3vw, 2rem) * 1.25 + 2.5rem + 36px)));
 }
 /* Phones & narrow viewports: Hitboxes and Reset Pos do not fit beside the centered timer
