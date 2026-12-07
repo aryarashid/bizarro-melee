@@ -1311,6 +1311,16 @@ async function runSiteMetadataAndSecurityUnitTests() {
     assert.ok(sitemapXml.includes(`<loc>${loc}</loc>`), `sitemap.xml missing ${loc}`);
   }
 
+  const ogCardPath = path.join(webDir, 'assets', 'og-card.png');
+  assert.ok(fs.existsSync(ogCardPath), 'web/assets/og-card.png must exist');
+  const ogCardBuf = fs.readFileSync(ogCardPath);
+  const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.ok(ogCardBuf.length >= 24 && ogCardBuf.subarray(0, 8).equals(PNG_SIG), 'web/assets/og-card.png must be a valid PNG');
+  assert.equal(ogCardBuf.subarray(12, 16).toString('ascii'), 'IHDR', 'web/assets/og-card.png missing PNG IHDR chunk');
+  assert.equal(ogCardBuf.readUInt32BE(16), 1200, 'web/assets/og-card.png width must be 1200');
+  assert.equal(ogCardBuf.readUInt32BE(20), 630, 'web/assets/og-card.png height must be 630');
+
+  const ogCardUrl = 'https://bizarro-melee.vercel.app/assets/og-card.png';
   for (const [name, html, canonical] of [
     ['index.html', indexHtml, 'https://bizarro-melee.vercel.app/'],
     ['support.html', supportHtml, 'https://bizarro-melee.vercel.app/support.html'],
@@ -1318,7 +1328,13 @@ async function runSiteMetadataAndSecurityUnitTests() {
   ]) {
     assert.ok(html.includes('<meta name="color-scheme" content="dark">'), `${name} missing color-scheme meta`);
     assert.ok(html.includes(`<link rel="canonical" href="${canonical}">`), `${name} missing canonical ${canonical}`);
+    assert.ok(html.includes(`<meta property="og:image" content="${ogCardUrl}">`), `${name} missing 1200x630 og:image URL`);
+    assert.ok(html.includes('<meta property="og:image:type" content="image/png">'), `${name} missing og:image:type image/png`);
+    assert.ok(html.includes('<meta property="og:image:width" content="1200">'), `${name} missing og:image:width 1200`);
+    assert.ok(html.includes('<meta property="og:image:height" content="630">'), `${name} missing og:image:height 630`);
     assert.ok(html.includes('property="og:image:alt"'), `${name} missing og:image:alt`);
+    assert.ok(html.includes('<meta name="twitter:card" content="summary_large_image">'), `${name} missing twitter:card summary_large_image`);
+    assert.ok(html.includes(`<meta name="twitter:image" content="${ogCardUrl}">`), `${name} missing 1200x630 twitter:image URL`);
     assert.ok(html.includes('name="twitter:image:alt"'), `${name} missing twitter:image:alt`);
   }
 
@@ -1329,6 +1345,7 @@ async function runSiteMetadataAndSecurityUnitTests() {
   assert.match(GAME_VERSION, /^\d+\.\d+\.\d+$/, 'GAME_VERSION must be a valid semver string');
   assert.equal(ldJson.softwareVersion, GAME_VERSION, 'JSON-LD softwareVersion must match GAME_VERSION');
   assert.equal(ldJson.url, 'https://bizarro-melee.vercel.app/', 'JSON-LD url must match canonical');
+  assert.equal(ldJson.image, ogCardUrl, 'JSON-LD image must match 1200x630 og-card.png');
   assert.equal(ldJson.isAccessibleForFree, true, 'JSON-LD must mark game as free');
   assert.equal(ldJson.offers?.price, '0', 'JSON-LD offer price must be 0');
 
