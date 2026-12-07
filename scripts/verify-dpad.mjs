@@ -1297,6 +1297,7 @@ async function runSiteMetadataAndSecurityUnitTests() {
   const indexHtml = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
   const supportHtml = fs.readFileSync(path.join(webDir, 'support.html'), 'utf8');
   const privacyHtml = fs.readFileSync(path.join(webDir, 'privacy.html'), 'utf8');
+  const termsHtml = fs.readFileSync(path.join(webDir, 'terms.html'), 'utf8');
   const robotsTxt = fs.readFileSync(path.join(webDir, 'robots.txt'), 'utf8');
   const sitemapXml = fs.readFileSync(path.join(webDir, 'sitemap.xml'), 'utf8');
   const vercelJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
@@ -1307,6 +1308,7 @@ async function runSiteMetadataAndSecurityUnitTests() {
     'https://bizarro-melee.vercel.app/',
     'https://bizarro-melee.vercel.app/support.html',
     'https://bizarro-melee.vercel.app/privacy.html',
+    'https://bizarro-melee.vercel.app/terms.html',
   ]) {
     assert.ok(sitemapXml.includes(`<loc>${loc}</loc>`), `sitemap.xml missing ${loc}`);
   }
@@ -1325,6 +1327,7 @@ async function runSiteMetadataAndSecurityUnitTests() {
     ['index.html', indexHtml, 'https://bizarro-melee.vercel.app/'],
     ['support.html', supportHtml, 'https://bizarro-melee.vercel.app/support.html'],
     ['privacy.html', privacyHtml, 'https://bizarro-melee.vercel.app/privacy.html'],
+    ['terms.html', termsHtml, 'https://bizarro-melee.vercel.app/terms.html'],
   ]) {
     assert.ok(html.includes('<meta name="color-scheme" content="dark">'), `${name} missing color-scheme meta`);
     assert.ok(html.includes(`<link rel="canonical" href="${canonical}">`), `${name} missing canonical ${canonical}`);
@@ -5556,7 +5559,7 @@ async function runBrowserProof() {
     //      all 7 touch buttons pass WCAG AA (>= 4.5:1) on both dark and bright arenas, and
     //      mobile touch menu/modal buttons meet >= 44px height without clipping on 390x844.
     {
-      for (const rel of ['favicon.ico', 'manifest.webmanifest', 'support.html', 'privacy.html']) {
+      for (const rel of ['favicon.ico', 'manifest.webmanifest', 'support.html', 'privacy.html', 'terms.html']) {
         assert.ok(fs.existsSync(path.join(extractDir, rel)), `dpad ZIP missing ${rel}`);
       }
       const manifestJson = JSON.parse(fs.readFileSync(path.join(extractDir, 'manifest.webmanifest'), 'utf8'));
@@ -5587,8 +5590,8 @@ async function runBrowserProof() {
       });
       assert.ok(titleMeta.hasIconIco && titleMeta.hasIconSvg && titleMeta.hasManifest,
         `Missing head icon/manifest links: ${JSON.stringify(titleMeta)}`);
-      assert.deepEqual(titleMeta.legal.map((l) => l.href), ['./support.html', './privacy.html'],
-        `Title screen must link to support.html and privacy.html: ${JSON.stringify(titleMeta.legal)}`);
+      assert.deepEqual(titleMeta.legal.map((l) => l.href), ['./support.html', './privacy.html', './terms.html'],
+        `Title screen must link to support.html, privacy.html, and terms.html: ${JSON.stringify(titleMeta.legal)}`);
       assert.ok(titleMeta.legal.every((l) => l.h >= 44 && l.bottom <= 844),
         `Title legal links must be >= 44px and unclipped on 390x844: ${JSON.stringify(titleMeta.legal)}`);
       assert.deepEqual(titleMeta.smallTitleBtns, [],
@@ -5605,7 +5608,7 @@ async function runBrowserProof() {
         })),
       }));
       assert.ok(settingsCheck.backH >= 44, `Settings Back under 44px: ${settingsCheck.backH}`);
-      assert.deepEqual(settingsCheck.links.map((l) => l.href), ['./support.html', './privacy.html']);
+      assert.deepEqual(settingsCheck.links.map((l) => l.href), ['./support.html', './privacy.html', './terms.html']);
       assert.ok(settingsCheck.links.every((l) => l.h >= 44), `Settings legal links under 44px: ${JSON.stringify(settingsCheck.links)}`);
       await qaMob.frame.click('#btn-settings-back');
 

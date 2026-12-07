@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0d0a1f">
+  <title>Terms of Service | Bizarro Melee</title>
+  <meta name="description" content="Read the Terms of Service for Bizarro Melee, including license terms, peer-to-peer multiplayer conduct, and liability limits.">
+  <link rel="canonical" href="https://bizarro-melee.vercel.app/terms.html">
+  <link rel="icon" href="favicon.ico" sizes="32x32">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Bizarro Melee">
+  <meta property="og:title" content="Terms of Service | Bizarro Melee">
+  <meta property="og:description" content="Read the Terms of Service for Bizarro Melee, including license terms, peer-to-peer multiplayer conduct, and liability limits.">
+  <meta property="og:url" content="https://bizarro-melee.vercel.app/terms.html">
+  <meta property="og:image" content="https://bizarro-melee.vercel.app/assets/og-card.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Bizarro Melee browser platform fighter logo with illustrated fighter portraits and 3D arena backdrop">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Terms of Service | Bizarro Melee">
+  <meta name="twitter:description" content="Read the Terms of Service for Bizarro Melee, including license terms, peer-to-peer multiplayer conduct, and liability limits.">
+  <meta name="twitter:image" content="https://bizarro-melee.vercel.app/assets/og-card.png">
+  <meta name="twitter:image:alt" content="Bizarro Melee browser platform fighter logo with illustrated fighter portraits and 3D arena backdrop">
+  <style>
+    :root {
+      --bg: #0d0a1f;
+      --panel: #171333;
+      --border: #2f285e;
+      --ink: #f3f1ff;
+      --ink-dim: #c1bce0;
+      --accent: #7ae5ff;
+      --accent-hover: #a8f0ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--ink);
+      font: 1rem/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      overflow-wrap: break-word;
+    }
+    .skip-link {
+      position: absolute;
+      left: max(12px, env(safe-area-inset-left));
+      top: max(12px, env(safe-area-inset-top));
+      padding: 10px 16px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      background: var(--panel);
+      color: var(--ink);
+      border: 2px solid var(--accent);
+      border-radius: 8px;
+      text-decoration: none;
+      transform: translateY(-200%);
+    }
+    .skip-link:focus, .skip-link:focus-visible { transform: translateY(0); outline: 3px solid var(--accent); outline-offset: 3px; }
+    .page {
+      max-width: 48rem;
+      margin: 0 auto;
+      padding: max(24px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) calc(56px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px 20px;
+      padding-bottom: 18px;
+      margin-bottom: 28px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 44px;
+      color: var(--ink);
+      text-decoration: none;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    nav { display: flex; flex-wrap: wrap; gap: 6px; }
+    nav a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      padding: 0 12px;
+      border-radius: 8px;
+      color: var(--ink-dim);
+      text-decoration: none;
+    }
+    nav a:hover { color: var(--ink); text-decoration: underline; }
+    nav a[aria-current="page"] { color: var(--bg); background: var(--accent); font-weight: 700; }
+    h1 { font-size: clamp(1.9rem, 5vw, 2.75rem); line-height: 1.15; margin: 0 0 12px; }
+    h2 { font-size: 1.35rem; margin: 32px 0 10px; color: var(--accent); }
+    p, li { color: var(--ink-dim); }
+    strong, b { color: var(--ink); }
+    a { color: var(--accent); }
+    a:hover { color: var(--accent-hover); }
+    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+    .lede { font-size: 1.125rem; color: var(--ink); margin-top: 0; }
+    footer {
+      margin-top: 48px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 20px;
+      font-size: 0.9rem;
+      color: var(--ink-dim);
+    }
+    @media (forced-colors: active) {
+      nav a[aria-current="page"] { border: 2px solid Highlight; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <div class="page">
+    <header>
+      <a class="brand" href="./">
+        <img src="assets/icon.svg" alt="" width="32" height="32">
+        <span>Bizarro Melee</span>
+      </a>
+      <nav aria-label="Primary">
+        <a href="./">Play</a>
+        <a href="./support.html">Support</a>
+        <a href="./privacy.html">Privacy</a>
+        <a href="./terms.html" aria-current="page">Terms</a>
+      </nav>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <h1>Terms of Service</h1>
+      <p class="lede">These terms govern your use of Bizarro Melee on the web and on third-party game platforms.</p>
+      <p>Effective <time datetime="2026-12-07">7 December 2026</time>. By accessing or playing Bizarro Melee (the "Game"), you agree to these Terms of Service with Rubix Labs, Inc. ("Rubix Labs", "we", "us").</p>
+
+      <h2>License grant</h2>
+      <p>Rubix Labs grants you a limited, non-exclusive, non-transferable, revocable license to access and play the Game for personal, non-commercial entertainment. All rights not expressly granted are reserved by Rubix Labs.</p>
+
+      <h2>Acceptable use and peer-to-peer multiplayer</h2>
+      <p>You agree not to use the Game for unlawful activity, interfere with or disrupt the Game or its hosting, or tamper with match inputs or leaderboard submissions. When you play online peer-to-peer multiplayer through a host platform such as dpad.games, you agree to play fairly, avoid cheats or exploits, and follow that platform's conduct rules. Rubix Labs does not operate matchmaking servers and is not responsible for the conduct of other players.</p>
+
+      <h2>Third-party platforms</h2>
+      <p>If you play Bizarro Melee on Vercel, dpad.games, or another third-party host, your use of that platform (including cloud saves, online rooms, and leaderboards) is also subject to that platform's terms and policies.</p>
+
+      <h2>Disclaimer of warranties</h2>
+      <p>TO THE FULLEST EXTENT PERMITTED BY LAW, THE GAME AND THIS WEBSITE ARE PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT. WE DO NOT WARRANT THAT THE GAME WILL BE UNINTERRUPTED, ERROR-FREE, OR COMPATIBLE WITH EVERY BROWSER OR CONTROLLER.</p>
+
+      <h2>Limitation of liability</h2>
+      <p>TO THE FULLEST EXTENT PERMITTED BY LAW, RUBIX LABS, INC. WILL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES, OR ANY LOSS OF DATA OR SAVED RECORDS, ARISING OUT OF OR RELATED TO YOUR USE OF THE GAME. TO THE EXTENT PERMITTED BY LAW, OUR TOTAL AGGREGATE LIABILITY FOR ANY CLAIM ARISING OUT OF OR RELATED TO THE GAME WILL NOT EXCEED THE GREATER OF THE AMOUNT YOU PAID TO RUBIX LABS, INC. FOR THE GAME IN THE 12 MONTHS BEFORE THE CLAIM AROSE OR $50 USD.</p>
+
+      <h2>Governing law</h2>
+      <p>These Terms are governed by the laws of the State of California, excluding its conflict-of-law rules.</p>
+
+      <h2>Changes and contact</h2>
+      <p>We may update these Terms by revising this page and updating its effective date. Continued use of the Game after changes take effect constitutes acceptance of the revised Terms. See our <a href="./privacy.html">Privacy Policy</a> for how data is handled. Questions may be sent to <a href="mailto:support@rubixlabs.org">support@rubixlabs.org</a>.</p>
+    </main>
+
+    <footer>
+      <nav aria-label="Footer">
+        <a href="./">Play</a>
+        <a href="./support.html">Support</a>
+        <a href="./privacy.html">Privacy</a>
+        <a href="./terms.html" aria-current="page">Terms</a>
+      </nav>
+      <span>&copy; 2026 Rubix Labs, Inc.</span>
+    </footer>
+  </div>
+</body>
+</html>

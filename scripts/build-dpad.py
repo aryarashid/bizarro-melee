@@ -15,7 +15,7 @@ MAX_TOTAL = 500 * 1024 * 1024
 def runtime_files() -> list[str]:
     names = [
         name
-        for name in ("index.html", "support.html", "privacy.html", "manifest.webmanifest", "favicon.ico")
+        for name in ("index.html", "support.html", "privacy.html", "terms.html", "manifest.webmanifest", "favicon.ico")
         if (WEB / name).is_file()
     ]
     for folder in ("css", "assets", "js"):

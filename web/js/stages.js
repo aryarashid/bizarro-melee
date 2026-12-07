@@ -605,7 +605,7 @@ export const STAGES = [
   // 23. Mute City — Floating Speedway Over SCORCHING HOT TRACK + Surging Hover-Cars!
   {
     id: 'loud-suburb-highway', name: 'Loud Suburb Highway', parodyOf: 'Mute City', category: 'moving',
-    tagline: 'Floating raceway over a scorching hot neon highway — touch the track and you get blasted sky-high!',
+    tagline: 'Floating raceway over a scorching hot neon highway. Touch the track and you get blasted sky-high!',
     theme: 'stadium',
     props: [{ mesh: 'Prop_NeonArch', x: 0, y: 130, z: -250, s: 115 }, { mesh: 'Prop_Skyscraper', x: -640, y: 20, z: -480, s: 120 }],
     palette: { skyTop: '#07081a', skyMid: '#18144a', skyBottom: '#591b6b', accent: '#ffdd33', deckTop: '#334155', deckBody: '#0f172a', deckTrim: '#ffdd33', platColor: '#38f5ff' },
