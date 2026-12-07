@@ -1288,10 +1288,11 @@ async function runUnitTests() {
   await runSaveRetryUnitTests();
   await runReliabilityWave2UnitTests();
   await runWave6UnitTests();
-  runSiteMetadataAndSecurityUnitTests();
+  await runSiteMetadataAndSecurityUnitTests();
 }
 
-function runSiteMetadataAndSecurityUnitTests() {
+async function runSiteMetadataAndSecurityUnitTests() {
+  const { GAME_VERSION } = await import('../web/js/constants.js');
   const webDir = path.join(ROOT, 'web');
   const indexHtml = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
   const supportHtml = fs.readFileSync(path.join(webDir, 'support.html'), 'utf8');
@@ -1325,6 +1326,8 @@ function runSiteMetadataAndSecurityUnitTests() {
   assert.ok(ldMatch, 'web/index.html missing application/ld+json structured data');
   const ldJson = JSON.parse(ldMatch[1]);
   assert.equal(ldJson['@type'], 'VideoGame', 'JSON-LD @type must be VideoGame');
+  assert.match(GAME_VERSION, /^\d+\.\d+\.\d+$/, 'GAME_VERSION must be a valid semver string');
+  assert.equal(ldJson.softwareVersion, GAME_VERSION, 'JSON-LD softwareVersion must match GAME_VERSION');
   assert.equal(ldJson.url, 'https://bizarro-melee.vercel.app/', 'JSON-LD url must match canonical');
   assert.equal(ldJson.isAccessibleForFree, true, 'JSON-LD must mark game as free');
   assert.equal(ldJson.offers?.price, '0', 'JSON-LD offer price must be 0');
