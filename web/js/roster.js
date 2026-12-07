@@ -607,7 +607,7 @@ export const ROSTER = [
     id: 'bario', name: 'Bario', parodyOf: 'Mario',
     voiceType: 'hero', voicePitch: 1.14,
     epithet: 'Overqualified Corporate Plumber',
-    bio: 'Wears inverted cyan overalls and a yellow bowler hat. Never fixes pipes—only invoices them.',
+    bio: 'Wears inverted cyan overalls and a yellow bowler hat. Never fixes pipes, only invoices them.',
     taunt: '"Per my last email!"',
     stats: { weight: 100, gravity: 0.64, fallSpeed: 12.2, fastFallSpeed: 17.6, runSpeed: 10.6, dashSpeed: 11.4, traction: 0.72, jumpSquat: 4, fullHopVel: 16.8, doubleJumpVel: 15.2 },
     palettes: [
@@ -1051,7 +1051,7 @@ export const ROSTER = [
     id: 'spitzu', name: 'Spitzu', parodyOf: 'Pichu',
     voiceType: 'cute', voicePitch: 1.8,
     epithet: 'Overclocked Battery Gremlin',
-    bio: 'Teeny-tiny hurtbox, blistering speed, and zero insulation—literally zaps himself on every special move.',
+    bio: 'Teeny-tiny hurtbox, blistering speed, and zero insulation. Literally zaps himself on every special move.',
     taunt: '"ZAP! ow. ZAP! ow."',
     stats: { weight: 56, gravity: 0.64, fallSpeed: 12.2, fastFallSpeed: 17.6, runSpeed: 12.2, dashSpeed: 12.8, traction: 0.70, airSpeed: 8.5, jumpSquat: 3, fullHopVel: 16.8, doubleJumpVel: 16.0, width: 32, height: 46 },
     moveScale: { dmg: 0.94, reach: 0.86, spd: 1.24 },
