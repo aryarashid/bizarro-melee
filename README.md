@@ -36,7 +36,7 @@ Gamepads (Xbox, PlayStation, Switch, GameCube adapters, 8BitDo) and on-screen to
 - **29 stages plus 2 special arenas**, with slopes, moving platforms, stage gimmicks and 5 battle themes.
 - **Modes**: VS Stock, VS Time (with Sudden Death), Team Battle, Classic Arcade with a boss fight, 9 Event Matches, Break the Targets, Home-Run Derby, Multi-Man Brawl, Training Lab, and 2-player online lobbies when hosted on dpad.games.
 - **Settings** to turn off screen shake and hit flash.
-- **Offline**: the game makes no external network requests. It also ships as a self-contained ZIP (`dist/bizarro-melee-dpad.zip`) packaged for [dpad.games](https://dpad.games).
+- **Offline**: the standalone web build makes no external network requests. When hosted on [dpad.games](https://dpad.games), optional platform features (online multiplayer lobbies, cloud saves, stats, achievements, and leaderboards) communicate through the host platform SDK. It also ships as a self-contained ZIP (`dist/bizarro-melee-dpad.zip`) packaged for [dpad.games](https://dpad.games).
 
 ## Build and verify
 
