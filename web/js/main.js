@@ -405,17 +405,24 @@ function showScreen(name) {
   }
 
   const prevRoot = SCREEN_EL_MAP[prevScreen] ? $(SCREEN_EL_MAP[prevScreen]) : null;
-  const returningToParent = Boolean(prevRoot?.classList.contains('screen-modal'))
+  const returningToParent = (Boolean(prevRoot?.classList.contains('screen-modal')) && !(prevScreen === 'pause' && name === 'controller'))
     || (prevScreen === 'css' && name === 'title');
   if (name !== 'match') {
+    const activeRoot = getActiveScreenEl();
     const list = getFocusableInActiveScreen();
     const saved = returningToParent ? app.returnFocusByScreen[name] : null;
-    let target = (saved && list.includes(saved)) ? saved : null;
+    const hasSavedFocus = Boolean(saved && list.includes(saved));
+    let target = hasSavedFocus ? saved : null;
     if (target) delete app.returnFocusByScreen[name];
+    if (activeRoot && !hasSavedFocus && prevScreen !== name) {
+      activeRoot.scrollTop = 0;
+      for (const scroller of activeRoot.querySelectorAll('.modal-card, .title-card, .results-cards, .css-bio-panel')) {
+        scroller.scrollTop = 0;
+      }
+    }
     if (!target) {
-      const root = getActiveScreenEl();
       const sel = SCREEN_DEFAULT_FOCUS[name];
-      const cand = sel ? root?.querySelector(sel) : null;
+      const cand = sel ? activeRoot?.querySelector(sel) : null;
       target = (cand && list.includes(cand)) ? cand : (list[0] || null);
     }
     if (input.getInputMode?.() === 'gamepad') {
