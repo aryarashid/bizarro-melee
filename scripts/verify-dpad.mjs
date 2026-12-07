@@ -6151,9 +6151,61 @@ async function runBrowserProof() {
       );
       assert.ok(pauseTrainTargets.every((t) => t.h >= 44),
         `Training Pause controls under 44px on 390x844 touch: ${JSON.stringify(pauseTrainTargets)}`);
+
+      // B13. Live QA HUD top-right contrast & touch-pause stability:
+      //      1) .hud-top-right buttons (Pause / Hitboxes / Reset Pos) float directly over bright 3D skies/halos
+      //         and must maintain >= 4.5:1 WCAG AA contrast over both dark (#0d0a1f) and bright (#ffffff) backdrops.
+      //      2) #btn-hud-pause keeps >= 44px height while paused in touch play (no shrink/jump behind Pause overlay).
+      const pauseHudWhilePaused = await a11yMob.frame.evaluate(() => {
+        const r = document.getElementById('btn-hud-pause').getBoundingClientRect();
+        return { w: Math.round(r.width), h: Math.round(r.height), touchUi: document.body.dataset.touchUi };
+      });
+      assert.ok(pauseHudWhilePaused.w >= 44 && pauseHudWhilePaused.h >= 44,
+        `#btn-hud-pause shrank while paused on touch: ${JSON.stringify(pauseHudWhilePaused)}`);
       await a11yMob.ctx.close();
 
-      console.log('PASS: B12 live QA WCAG 2.1 AA & touch-target regressions verified (<main> landmark, 7/7 visible touch SC 2.5.3 token labels, real ArrowDown scroll + Enter no-op + idle-pad focus on Bio/Results, hybrid + mobile >=44px controls)');
+      const hudContrastCtx = await openFrame({ viewport: { width: 1440, height: 900 } });
+      await hudContrastCtx.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('training', 'randalls-tax-shelter'));
+      await hudContrastCtx.page.waitForTimeout(300);
+      const hudBtnContrasts = await hudContrastCtx.frame.evaluate(() => {
+        const parse = (s) => {
+          const m = s.match(/rgba?\(([^)]+)\)/);
+          if (!m) return [0, 0, 0, 1];
+          const p = m[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+          return [p[0], p[1], p[2], p.length >= 4 ? p[3] : 1];
+        };
+        const blend = (fg, bg) => [
+          fg[0] * fg[3] + bg[0] * (1 - fg[3]),
+          fg[1] * fg[3] + bg[1] * (1 - fg[3]),
+          fg[2] * fg[3] + bg[2] * (1 - fg[3]),
+        ];
+        const lum = ([r, g, b]) => {
+          const f = (c) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const ratio = (a, b) => {
+          const l1 = lum(a), l2 = lum(b);
+          return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+        };
+        return [...document.querySelectorAll('.hud-top-right .btn')].map((el) => {
+          const st = getComputedStyle(el);
+          const fg = parse(st.color);
+          const bg = parse(st.backgroundColor);
+          return {
+            id: el.id,
+            dark: ratio(fg, blend(bg, [13, 10, 31])),
+            bright: ratio(fg, blend(bg, [255, 255, 255])),
+          };
+        });
+      });
+      assert.equal(hudBtnContrasts.length, 3, `Expected 3 HUD top-right buttons: ${JSON.stringify(hudBtnContrasts)}`);
+      for (const hc of hudBtnContrasts) {
+        assert.ok(hc.dark >= 4.5 && hc.bright >= 4.5,
+          `HUD button "${hc.id}" failed WCAG AA contrast (<4.5:1): ${JSON.stringify(hc)}`);
+      }
+      await hudContrastCtx.ctx.close();
+
+      console.log(`PASS: B12 live QA WCAG 2.1 AA & touch-target regressions verified (<main> landmark, 7/7 visible touch SC 2.5.3 token labels, real ArrowDown scroll + Enter no-op + idle-pad focus on Bio/Results, hybrid + mobile >=44px controls, HUD buttons >= ${Math.min(...hudBtnContrasts.map((c) => Math.min(c.dark, c.bright)))}:1 dark & bright)`);
     }
 
     assert.equal(externalRequests.length, 0, `Unexpected external network requests: ${externalRequests.join(', ')}`);
