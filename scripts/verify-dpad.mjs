@@ -6203,9 +6203,77 @@ async function runBrowserProof() {
         assert.ok(hc.dark >= 4.5 && hc.bright >= 4.5,
           `HUD button "${hc.id}" failed WCAG AA contrast (<4.5:1): ${JSON.stringify(hc)}`);
       }
+      // B14. Live QA WAI-ARIA 1.2 div[aria-label] roles & modal scrollTop reset on fresh reopen:
+      //      1) No generic <div> carries aria-label without a valid ARIA role (#hud-training-bar=toolbar, #touch-controls=group).
+      //      2) Re-opening Pause or Settings after scrolling down in a short viewport (844x390) starts at scrollTop === 0
+      //         so the heading and top controls are never hidden offscreen, while Pause -> Controller -> Pause preserves focus/scroll.
+      const ariaLabelDivs = await hudContrastCtx.frame.evaluate(() => ({
+        trainingBarRole: document.getElementById('hud-training-bar')?.getAttribute('role'),
+        touchControlsRole: document.getElementById('touch-controls')?.getAttribute('role'),
+        genericDivsWithAriaLabel: [...document.querySelectorAll('div[aria-label]:not([role])')].map((el) => el.id || el.className),
+      }));
+      assert.equal(ariaLabelDivs.trainingBarRole, 'toolbar', `#hud-training-bar must have role="toolbar": ${JSON.stringify(ariaLabelDivs)}`);
+      assert.equal(ariaLabelDivs.touchControlsRole, 'group', `#touch-controls must have role="group": ${JSON.stringify(ariaLabelDivs)}`);
+      assert.deepEqual(ariaLabelDivs.genericDivsWithAriaLabel, [],
+        `Generic <div> elements with aria-label and no role violate ARIA 1.2: ${JSON.stringify(ariaLabelDivs.genericDivsWithAriaLabel)}`);
       await hudContrastCtx.ctx.close();
 
-      console.log(`PASS: B12 live QA WCAG 2.1 AA & touch-target regressions verified (<main> landmark, 7/7 visible touch SC 2.5.3 token labels, real ArrowDown scroll + Enter no-op + idle-pad focus on Bio/Results, hybrid + mobile >=44px controls, HUD buttons >= ${Math.min(...hudBtnContrasts.map((c) => Math.min(c.dark, c.bright)))}:1 dark & bright)`);
+      const scrollResetCtx = await openFrame({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+      await scrollResetCtx.frame.click('#btn-quick-fight');
+      await scrollResetCtx.frame.waitForSelector('#screen-hud:not([hidden])');
+      await scrollResetCtx.page.waitForTimeout(150);
+      await scrollResetCtx.frame.click('#btn-hud-pause');
+      await scrollResetCtx.frame.waitForSelector('#screen-pause:not([hidden])');
+      await scrollResetCtx.frame.click('#btn-pause-title');
+      await scrollResetCtx.frame.waitForSelector('#screen-title:not([hidden])');
+      await scrollResetCtx.frame.evaluate(() => window.__BIZARRO_MELEE__.startMode('training'));
+      await scrollResetCtx.frame.waitForSelector('#screen-hud:not([hidden])');
+      await scrollResetCtx.page.waitForTimeout(150);
+      await scrollResetCtx.frame.click('#btn-hud-pause');
+      await scrollResetCtx.frame.waitForSelector('#screen-pause:not([hidden])');
+      const reopenedPauseScroll = await scrollResetCtx.frame.evaluate(() => {
+        const card = document.querySelector('#screen-pause .modal-card');
+        const h2 = document.getElementById('pause-modal-title');
+        const cRect = card.getBoundingClientRect();
+        const hRect = h2.getBoundingClientRect();
+        return {
+          scrollTop: card.scrollTop,
+          headingVisible: hRect.top >= cRect.top && hRect.bottom <= cRect.bottom,
+        };
+      });
+      assert.equal(reopenedPauseScroll.scrollTop, 0,
+        `Re-opened Pause modal retained stale scrollTop: ${JSON.stringify(reopenedPauseScroll)}`);
+      assert.equal(reopenedPauseScroll.headingVisible, true,
+        `Re-opened Pause modal heading clipped above viewport: ${JSON.stringify(reopenedPauseScroll)}`);
+      // Pause -> Controller opens Controller at top; Back to Pause preserves Pause scroll & focus.
+      await scrollResetCtx.frame.evaluate(() => {
+        const card = document.querySelector('#screen-pause .modal-card');
+        card.scrollTop = 120;
+      });
+      await scrollResetCtx.frame.click('#btn-pause-controller');
+      await scrollResetCtx.frame.waitForSelector('#screen-controller:not([hidden])');
+      await scrollResetCtx.frame.evaluate(() => {
+        document.querySelector('#screen-controller .modal-card').scrollTop = 200;
+      });
+      await scrollResetCtx.frame.click('#btn-controller-back');
+      await scrollResetCtx.frame.waitForSelector('#screen-pause:not([hidden])');
+      const returnedPauseState = await scrollResetCtx.frame.evaluate(() => ({
+        activeId: document.activeElement?.id,
+        scrollTop: document.querySelector('#screen-pause .modal-card').scrollTop,
+      }));
+      assert.equal(returnedPauseState.activeId, 'btn-pause-controller',
+        `Returning from Controller to Pause should restore focus to btn-pause-controller: ${JSON.stringify(returnedPauseState)}`);
+      assert.ok(returnedPauseState.scrollTop > 0,
+        `Returning from Controller to Pause should preserve Pause scroll position: ${JSON.stringify(returnedPauseState)}`);
+      await scrollResetCtx.frame.click('#btn-pause-controller');
+      await scrollResetCtx.frame.waitForSelector('#screen-controller:not([hidden])');
+      const reopenedCtrlScroll = await scrollResetCtx.frame.evaluate(() =>
+        document.querySelector('#screen-controller .modal-card').scrollTop);
+      assert.equal(reopenedCtrlScroll, 0,
+        `Re-opening Controller from Pause must start at scrollTop 0, got ${reopenedCtrlScroll}`);
+      await scrollResetCtx.ctx.close();
+
+      console.log(`PASS: B12-B14 live QA WCAG 2.1 AA, ARIA 1.2 roles, modal scroll reset & touch-target regressions verified (<main> landmark, 0 generic div[aria-label], modal scrollTop reset, 7/7 visible touch SC 2.5.3 token labels, real ArrowDown scroll + Enter no-op + idle-pad focus on Bio/Results, hybrid + mobile >=44px controls, HUD buttons >= ${Math.min(...hudBtnContrasts.map((c) => Math.min(c.dark, c.bright)))}:1 dark & bright)`);
     }
 
     assert.equal(externalRequests.length, 0, `Unexpected external network requests: ${externalRequests.join(', ')}`);
