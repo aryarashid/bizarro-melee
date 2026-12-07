@@ -174,7 +174,7 @@ export const ITEM_FREQUENCY = Object.freeze({
 export const PLAYER_COLORS = ['#ff4b5c', '#3898ff', '#ffd23f', '#42e695'];
 export const PORT_LABELS = ['P1', 'P2', 'P3', 'P4'];
 
-export const GAME_VERSION = '2.0.0';
+export const GAME_VERSION = '1.0.3';
 
 // ============================================================================
 // CROSS-ENGINE DETERMINISTIC MATH (IEEE-754 + - * / AND Math.sqrt ONLY)
