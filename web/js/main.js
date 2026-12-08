@@ -138,6 +138,7 @@ const app = {
   settingsLoaded: false,
   controllerLoaded: false,
   preloadControllerChanges: [],
+  controllerEdits: 0,
   resultsInputLockUntil: 0,
   recordsBoardReqId: 0,
   activeBoardId: 'homerun-distance',
@@ -247,6 +248,7 @@ function applySettings(s) {
 // Every Controller Config change goes through here. Before the saved config has loaded the change is
 // applied now and replayed on top of the saved config later, instead of saving defaults over it.
 function changeController(change) {
+  app.controllerEdits++;
   change();
   if (!app.controllerLoaded) {
     app.preloadControllerChanges.push(change);
@@ -4035,11 +4037,11 @@ async function boot() {
     else if (app.screen === 'records') openRecordsBoard(app.activeBoardId);
   };
   // A cloud copy that arrives after the boot load timed out (the bridge holds cloud writes until now).
-  // Matches played meanwhile are added on top of whichever copy is further along.
-  let bootRecords = null;
-  const mergeLateRecords = (late) => {
+  // `base` is the copy the unmerged local records were built on; what was played since is added on top
+  // of whichever of base and cloud is further along.
+  const mergeLateRecords = (late, meta = {}) => {
     const cloud = sanitizeRecords(late);
-    const base = bootRecords ?? sanitizeRecords(null);
+    const base = sanitizeRecords(meta.base);
     for (const key of RECORD_COUNTERS) {
       const gained = Math.max(0, app.records[key] - base[key]);
       app.records[key] = Math.max(base[key], cloud[key]) + gained;
@@ -4056,15 +4058,18 @@ async function boot() {
     app.records = sanitizeRecords(savedRec);
     refreshRecordsUi();
   }
-  bootRecords = sanitizeRecords(app.records);
 
+  // Settings the player changed since boot began win over a late cloud copy; the rest come from it.
   let loadedSettings = null;
+  const editedSettings = new Set();
   const savedSet = await dpad.loadSave('settings', {
     onLate: (late) => {
-      const changed = Object.fromEntries(Object.entries(settingsSnapshot()).filter(([k, v]) => v !== loadedSettings?.[k]));
+      const now = settingsSnapshot();
+      for (const [k, v] of Object.entries(now)) if (v !== loadedSettings?.[k]) editedSettings.add(k);
+      const kept = Object.fromEntries([...editedSettings].map((k) => [k, now[k]]));
       applySettings(late);
-      applySettings(changed);
-      if (Object.keys(changed).length) persistSettings();
+      applySettings(kept);
+      if (editedSettings.size) persistSettings();
     },
   });
   // The title screen is live while saves load. Keep what the player changed meanwhile on top of the save.
@@ -4074,13 +4079,17 @@ async function boot() {
   applySettings(changedDuringLoad);
   app.settingsLoaded = true;
   if (Object.keys(changedDuringLoad).length) persistSettings();
+  for (const k of Object.keys(changedDuringLoad)) editedSettings.add(k);
   loadedSettings = settingsSnapshot();
 
   let loadedCtrl = null;
   const savedCtrl = await dpad.loadSave('controller', {
     onLate: (late) => {
-      // A player who rebound controls before the cloud copy arrived keeps their whole config.
-      if (JSON.stringify(input.getConfig()) !== loadedCtrl || Array.isArray(late)) return;
+      // A player who changed any control since boot began keeps their whole config.
+      if (app.controllerEdits || JSON.stringify(input.getConfig()) !== loadedCtrl) {
+        dpad.saveData(input.getConfig(), 'controller');
+        return;
+      }
       input.setConfig(late);
       if (app.screen === 'controller') syncControllerScreen();
     },

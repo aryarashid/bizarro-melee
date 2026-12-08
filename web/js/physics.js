@@ -4529,7 +4529,7 @@ function endConditions(match) {
   let alive = match.fighters.filter((f) => f.state !== S.DEAD);
   // A Star KO only delays the stock loss for its animation. Once nobody else is left standing, settle
   // final-stock Star KOs on this frame, as if they had crossed now, so a KO'd fighter cannot win.
-  if (alive.length && alive.every((f) => f.starKoTimer > 0)) {
+  if (match.mode !== MODE.VS_TIME && alive.length && alive.every((f) => f.starKoTimer > 0)) {
     for (const f of alive) {
       if (f.stocks > 1) continue;
       knockout(match, f, 'top', true);

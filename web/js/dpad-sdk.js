@@ -8,6 +8,9 @@ const DIRTY_LEASE_MS = 10000;
 // Boot awaits init and the save loads before the frame loop starts, so a host call that never settles
 // must not hold the game hostage. Long enough that only a stalled host trips it.
 const HOST_TIMEOUT_MS = 5000;
+// While a timed-out save load holds a slot's cloud writes, the read is retried this many times, one
+// host timeout apart, in case the first request was dropped.
+const LATE_LOAD_RETRIES = 12;
 const MAX_PACKET_BYTES = 512;
 const SDK_EVENTS = [
   'FULLSCREEN_CHANGED', 'STATS_STORED', 'LOBBY_JOINED', 'LOBBY_USERS_UPDATED',
@@ -79,6 +82,8 @@ export function createDpadBridge({
   const saves = new Map();
   const recoveryTimers = new Map();
   const heldSlots = new Map();
+  const saveCounts = new Map();
+  const heldBases = new Map();
   const readyPeers = new Set();
   const users = new Map();
   let sdk = null;
@@ -351,6 +356,8 @@ export function createDpadBridge({
     const t = setTimeout(() => {
       recoveryTimers.delete(slot);
       if (saves.get(slot)?.dirty) return;
+      // Built without the cloud copy: the next load of this slot merges it before anything is uploaded.
+      if (readLocal('unmerged:save:' + slot) != null) return;
       const marker = readDirtyMarker(slot);
       if (!marker) return;
       if (isForeignActiveLease(marker)) {
@@ -396,34 +403,83 @@ export function createDpadBridge({
   }
 
   // A boot load that times out has not seen the cloud copy, so a save made from the local fallback
-  // (or from defaults on a new device) must not overwrite it. Cloud writes for the slot wait until the
-  // late load settles and onLate has merged it; local writes and the dirty marker still happen.
-  function holdUntilLateLoad(slot, request, onLate) {
+  // (or from defaults on a new device) must not overwrite it. Cloud writes for the slot wait until a
+  // cloud read answers and onLate has merged it; local writes and the dirty marker still happen.
+  // The `unmerged:` marker keeps the snapshot the session built on, so a reload or another tab merges
+  // instead of uploading the unmerged local copy.
+  function holdUntilLateLoad(slot, request, onLate, loadedRaw) {
     const token = (heldSlots.get(slot) ?? 0) + 1;
     heldSlots.set(slot, token);
-    void Promise.resolve(request).then((late) => late, () => null).then(async (late) => {
+    heldBases.set(slot, loadedRaw);
+    let done = false;
+    let retries = 0;
+    let retryTimer = null;
+    const settle = async (late) => {
+      if (done) return;
+      done = true;
+      clearTimeout(retryTimer);
       // Run after the caller's code that follows `await loadSave()`, so onLate sees its post-load state.
       await new Promise((resolve) => setTimeout(resolve, 0));
       if (heldSlots.get(slot) !== token) return;
       const remote = parsed(late);
-      if (remote) {
+      if (remote && typeof onLate === 'function') {
+        // The marker's base is what the unmerged local copy was built on. If another tab already merged
+        // it (marker gone), this tab's own loaded copy is the base instead.
+        const marker = parsed(readLocal('unmerged:save:' + slot));
+        const base = marker ? parsed(marker.base) : parsed(loadedRaw);
+        const before = saveCounts.get(slot) ?? 0;
         try {
-          if (typeof onLate === 'function') onLate(remote);
+          onLate(remote, { base });
         } catch {
-          // A failed merge still releases the hold below, as the pre-hold behaviour did.
+          // A failed merge falls through to adopting the cloud copy below.
         }
-        if (!saves.get(slot)?.dirty && !readDirtyMarker(slot)) writeLocal('save:' + slot, JSON.stringify(remote));
+        if ((saveCounts.get(slot) ?? 0) === before) {
+          // onLate kept the cloud copy as is: drop held writes built without it.
+          const entry = saves.get(slot);
+          if (entry?.dirty) {
+            for (const resolve of entry.receipts) resolve({ saved: true, durable: false });
+            saves.delete(slot);
+          }
+          removeLocal('dirty:save:' + slot);
+          writeLocal('save:' + slot, JSON.stringify(remote));
+        }
+      } else if (remote && !saves.get(slot)?.dirty && !readDirtyMarker(slot)) {
+        writeLocal('save:' + slot, JSON.stringify(remote));
       }
-      if (heldSlots.get(slot) !== token) return;
+      removeLocal('unmerged:save:' + slot);
       heldSlots.delete(slot);
+      heldBases.delete(slot);
+      // An unmerged snapshot from an earlier session with no cloud copy to merge goes out as it is.
+      const localObj = saves.get(slot)?.dirty ? null : parsed(readLocal('save:' + slot));
+      if (localObj) handleDirtyOnLoad(slot, localObj);
       void flushSaves();
-    });
+    };
+    const watch = (p) => Promise.resolve(p).then((v) => v, () => null).then(settle);
+    // The first read may never answer even once the host recovers, so ask again while the hold lasts.
+    const retry = () => {
+      if (done || heldSlots.get(slot) !== token) return;
+      void watch(safeCall(sdk?.saves, 'load', [slot]));
+      if (++retries < LATE_LOAD_RETRIES) {
+        retryTimer = setTimeout(retry, hostTimeoutMs);
+        if (typeof retryTimer?.unref === 'function') retryTimer.unref();
+      }
+    };
+    void watch(request);
+    retryTimer = setTimeout(retry, hostTimeoutMs);
+    if (typeof retryTimer?.unref === 'function') retryTimer.unref();
   }
 
   async function loadSave(slot = 'default', { onLate } = {}) {
     if (typeof slot !== 'string' || !VALID_SLOT.test(slot)) return null;
     const key = 'save:' + slot;
     const local = () => parsed(readLocal(key));
+    const hasCloud = typeof sdk?.saves?.save === 'function';
+    // An earlier session saved this slot without ever seeing the cloud copy: read and merge it first.
+    if (hasCloud && readLocal('unmerged:' + key) != null) {
+      const loadedRaw = readLocal(key);
+      holdUntilLateLoad(slot, safeCall(sdk?.saves, 'load', [slot]), onLate, loadedRaw);
+      return parsed(loadedRaw);
+    }
     const pending = saves.get(slot);
     if (pending?.dirty) return local();
     if (readDirtyMarker(slot)) {
@@ -437,7 +493,7 @@ export function createDpadBridge({
     }
     const request = safeCall(sdk?.saves, 'load', [slot]);
     const { value: loaded, timedOut } = await hostWait(request, null);
-    if (timedOut && typeof sdk?.saves?.save === 'function') holdUntilLateLoad(slot, request, onLate);
+    if (timedOut && hasCloud) holdUntilLateLoad(slot, request, onLate, readLocal(key));
     else heldSlots.delete(slot);
     const remote = parsed(loaded);
     // A save queued during the network read is newer than its response.
@@ -546,6 +602,11 @@ export function createDpadBridge({
       const raw = JSON.stringify(obj);
       if (typeof raw !== 'string') return { saved: false, durable: false };
       clearRecoveryTimer(slot);
+      saveCounts.set(slot, (saveCounts.get(slot) ?? 0) + 1);
+      if (heldSlots.has(slot) && readLocal('unmerged:save:' + slot) == null) {
+        // Saved before the cloud copy was seen: record what this snapshot was built on.
+        writeLocal('unmerged:save:' + slot, JSON.stringify({ base: heldBases.get(slot) ?? null }));
+      }
       const local = writeLocal('save:' + slot, raw);
       const token = local ? `${bridgeId}:${++dirtySeq}` : null;
       const marked = token ? writeDirtyMarker(slot, token) : false;

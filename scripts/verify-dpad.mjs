@@ -2013,6 +2013,80 @@ async function runLateCloudLoadUnitTests() {
       await wait(120);
       assert.deepEqual(sent.map((s) => s.data), [{ wins: 1 }], 'An empty cloud slot releases the held save');
     }
+
+    // A held write that onLate does not keep is dropped; the cloud copy is adopted locally.
+    {
+      const cloud = { settings: JSON.stringify({ muted: false, sfx: 0.3 }) };
+      const { store, sent } = makeHost(cloud, 60);
+      const bridge = createDpadBridge(opts);
+      await bridge.init();
+      await bridge.loadSave('settings', { onLate: () => {} });
+      void bridge.saveData({ muted: false, sfx: 0.8 }, 'settings');
+      await wait(150);
+      assert.equal(sent.length, 0, 'A defaults snapshot the merge did not keep never reaches the cloud');
+      assert.equal(store.get('bizarro-melee:v1:save:settings'), cloud.settings, 'Local copy is the cloud copy');
+      assert.equal(store.has('bizarro-melee:v1:dirty:save:settings'), false, 'No dirty marker is left to upload it later');
+    }
+
+    // Reload (or another tab) before the cloud answered: the unmerged local copy is merged, not uploaded.
+    {
+      const store = new Map();
+      const localStorage = {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => { store.set(k, String(v)); },
+        removeItem: (k) => { store.delete(k); },
+      };
+      const cloud = { records: JSON.stringify({ wins: 250 }) };
+      const sent = [];
+      const sdk = (load) => ({
+        version: 2,
+        init: async () => ({ version: 2, player: { id: 'u', name: 'P' } }),
+        player: { get: async () => ({ id: 'u', name: 'P' }) },
+        requestStats: async () => true,
+        saves: { load, save: async (data, slot) => { cloud[slot] = data; sent.push(JSON.parse(data)); return true; } },
+      });
+      // Session 1: the host never answers; one win is saved locally.
+      globalThis.window = { localStorage, dpad: sdk(() => new Promise(() => {})) };
+      const first = createDpadBridge({ ...opts, dirtyLeaseMs: 20 });
+      await first.init();
+      assert.equal(await first.loadSave('records', { onLate: () => {} }), null);
+      await first.saveData({ wins: 1 }, 'records');
+      // Session 2 (a reload, or a second tab once the lease lapses): the host is healthy again.
+      await wait(40);
+      globalThis.window = { localStorage, dpad: sdk(async (slot) => cloud[slot] ?? null) };
+      const second = createDpadBridge(opts);
+      await second.init();
+      let seenBase;
+      const loaded = await second.loadSave('records', {
+        onLate: (late, { base }) => {
+          seenBase = base;
+          second.saveData({ wins: Math.max(base?.wins ?? 0, late.wins) + (1 - (base?.wins ?? 0)) }, 'records');
+        },
+      });
+      assert.deepEqual(loaded, { wins: 1 }, 'The reload shows the local copy while the cloud is read');
+      await wait(80);
+      assert.equal(seenBase, null, 'onLate gets the copy the unmerged snapshot was built on (none: a new device)');
+      assert.ok(sent.every((d) => d.wins !== 1), `The unmerged snapshot was uploaded: ${JSON.stringify(sent)}`);
+      assert.deepEqual(JSON.parse(cloud.records), { wins: 251 }, 'Cloud keeps its 250 wins plus the new one');
+      assert.equal(store.has('bizarro-melee:v1:unmerged:save:records'), false, 'The unmerged marker is cleared after the merge');
+    }
+
+    // The first cloud read is lost but the host is healthy: the hold retries the read instead of waiting forever.
+    {
+      const cloud = { records: JSON.stringify({ wins: 250 }) };
+      let calls = 0;
+      const { sent } = makeHost(cloud, 0);
+      globalThis.window.dpad.saves.load = (slot) => (++calls === 1 ? new Promise(() => {}) : Promise.resolve(cloud[slot]));
+      const bridge = createDpadBridge(opts);
+      await bridge.init();
+      await bridge.loadSave('records', {
+        onLate: (late) => { bridge.saveData({ wins: late.wins + 1 }, 'records'); },
+      });
+      void bridge.saveData({ wins: 1 }, 'records');
+      await wait(150);
+      assert.ok(calls >= 2, 'The cloud read is retried');
+      assert.deepEqual(sent.map((s) => s.data), [{ wins: 251 }], 'The retried read releases the hold with merged progress');
+    }
   } finally {
     if (hadWindow) globalThis.window = prevWindow; else delete globalThis.window;
   }
@@ -2087,6 +2161,18 @@ async function runStarKoEndUnitTests() {
     stepMatch(m);
     assert.equal(m.status, 'ended');
     assert.equal(m.winningTeam, 'red', 'Red P3 is still standing, so red wins');
+  }
+
+  // VS Time always respawns: two Star KOs on the same frame both play out in full.
+  {
+    const m = createMatch({
+      mode: 'vs-time', stageId: 'final-obligation', stocks: 1, timeSeconds: 120, itemFrequency: 'off', introFrames: 0,
+      players: [0, 1].map((port) => ({ port, fighterId: 'bario' })),
+    });
+    for (const f of m.fighters) launch(m, f, 'top');
+    stepMatch(m);
+    assert.ok(m.fighters.every((f) => f.starKoTimer > 50), 'VS Time Star KOs are not cut short');
+    assert.equal(m.status, 'playing');
   }
   console.log('PASS: A final-stock Star KO cannot win; same-frame KOs resolve the same in every port order');
 }
