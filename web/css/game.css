@@ -1038,6 +1038,11 @@ html, body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Names that do not fit (see fitHudNames in main.js): the P/CPU tag drops first, then the names take
+   their own row across the card. The ID outranks the per-layout card rules that set gap and padding. */
+#hud-fighters.hud-names-short .hud-name-tag { display: none; }
+#hud-fighters.hud-names-row .hud-card { flex-wrap: wrap; row-gap: 1px; }
+#hud-fighters.hud-names-row .hud-card > .hud-card-name { flex: 0 0 100%; min-width: 0; }
 .hud-stocks {
   display: flex;
   align-items: center;

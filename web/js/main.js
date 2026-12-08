@@ -307,7 +307,9 @@ function syncGraphicsMode() {
 
 function setLayoutAttr() {
   const portrait = window.innerHeight > window.innerWidth;
-  document.body.dataset.layout = portrait ? 'portrait' : 'landscape';
+  const layout = portrait ? 'portrait' : 'landscape';
+  if (document.body.dataset.layout !== layout && app.hudRefs?.length) scheduleHudNameFit();
+  document.body.dataset.layout = layout;
   renderer3d.resize(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
 }
 
@@ -470,6 +472,8 @@ function updateTouchVisibility() {
   const showTouch = mode === 'touch' || (isTouchCapable && !app.seenPhysicalKey && mode !== 'gamepad');
   const visible = Boolean(inPlay && showTouch);
   tc.hidden = !visible;
+  // Touch layouts restyle the HUD cards, so the names are fitted again.
+  if (document.body.dataset.touch !== (visible ? '1' : '0') && app.hudRefs?.length) scheduleHudNameFit();
   document.body.dataset.touch = visible ? '1' : '0';
   document.body.dataset.touchUi = showTouch ? '1' : '0';
   syncKeyboardCue();
@@ -1299,11 +1303,18 @@ function buildMatchHud(match) {
     const showTeamTag = f.team && f.team !== 'player' && f.team !== 'interns';
     const teamTag = showTeamTag ? (match.fighters.length >= 3 ? `[${f.team[0].toUpperCase()}] ` : `[${f.team.toUpperCase()}] `) : '';
     const shortTag = f.isCpu ? (f.name === 'Training Bot' ? 'BOT' : `C${f.cpuLevel || 5}`) : `P${f.port + 1}`;
-    nameEl.textContent = isIntern
-      ? (f.name || f.def.name)
-      : showTeamTag
-        ? `${teamTag}${f.def.name}`
-        : (sameName || !f.name ? f.def.name : (match.fighters.length >= 3 ? `${f.def.name} · ${shortTag}` : `${f.def.name} (${f.name})`));
+    // The P/CPU tag is its own span so fitHudNames can drop it when the card is too narrow.
+    const tag = isIntern || showTeamTag || sameName || !f.name
+      ? ''
+      : (match.fighters.length >= 3 ? ` · ${shortTag}` : ` (${f.name})`);
+    nameEl.textContent = isIntern ? (f.name || f.def.name) : `${teamTag}${f.def.name}`;
+    if (tag) {
+      const tagEl = document.createElement('span');
+      tagEl.className = 'hud-name-tag';
+      tagEl.textContent = tag;
+      nameEl.appendChild(tagEl);
+    }
+    nameEl.title = nameEl.textContent;
 
     const stocksEl = document.createElement('div');
     stocksEl.className = 'hud-stocks';
@@ -1354,7 +1365,7 @@ function buildMatchHud(match) {
     container.appendChild(card);
 
     app.hudRefs.push({
-      port: f.port, card, canvas: c, stocksEl, buffsEl, pctEl, resEl, comboEl,
+      port: f.port, card, canvas: c, meta, nameEl, stocksEl, buffsEl, pctEl, resEl, comboEl,
       bossBar, bossFill, scorePill, stockPips,
       lastPct: Math.floor(f.percent || 0), lastHp: -1, lastStocks: Math.min(6, Math.max(0, f.stocks)),
       lostPipIdx: -1, lostPipFrames: 0, stockFlashFrames: 0,
@@ -1363,6 +1374,63 @@ function buildMatchHud(match) {
       shake: 0, pipColor: borderCol, isBoss,
     });
   }
+  watchHudNames();
+}
+
+// HUD names are never cut off. The P/CPU tag shows only while every name fits with it. When even the
+// bare names do not fit beside the portrait and percent (phones in portrait, 4 players on a tablet),
+// the names move to their own row across the card. Measured with the percent at its widest, so the
+// layout holds as damage climbs, and again whenever a card's width or the HUD layout changes.
+const HUD_NAME_MODES = [[false, false], [false, true], [true, false], [true, true]]; // [own row, no tag]
+const hudCardWidths = new WeakMap();
+let hudNameObserver = null;
+let hudNameFitQueued = false;
+
+function setHudNameMode(container, row, short) {
+  container.classList.toggle('hud-names-row', row);
+  container.classList.toggle('hud-names-short', short);
+  for (const r of app.hudRefs) {
+    const home = row ? r.card : r.meta;
+    if (r.nameEl.parentNode !== home) home.prepend(r.nameEl);
+  }
+}
+
+function fitHudNames() {
+  const container = $('hud-fighters');
+  const refs = app.hudRefs || [];
+  if (!container || !refs.length || !container.offsetWidth) return;
+  const shown = refs.map((r) => r.pctEl.textContent);
+  for (const r of refs) if (!r.isBoss) r.pctEl.textContent = '888%';
+  const fits = () => refs.every((r) => r.nameEl.scrollWidth <= r.nameEl.clientWidth + 1);
+  let mode = HUD_NAME_MODES[HUD_NAME_MODES.length - 1];
+  for (const m of HUD_NAME_MODES) {
+    setHudNameMode(container, ...m);
+    if (fits()) { mode = m; break; }
+  }
+  setHudNameMode(container, ...mode);
+  refs.forEach((r, i) => { r.pctEl.textContent = shown[i]; });
+  for (const r of refs) hudCardWidths.set(r.card, r.card.offsetWidth);
+}
+
+function scheduleHudNameFit() {
+  if (hudNameFitQueued) return;
+  hudNameFitQueued = true;
+  // Next frame, so a ResizeObserver callback never resizes what it observes in the same frame.
+  requestAnimationFrame(() => {
+    hudNameFitQueued = false;
+    fitHudNames();
+  });
+}
+
+function watchHudNames() {
+  if (typeof ResizeObserver === 'function') {
+    hudNameObserver ??= new ResizeObserver((entries) => {
+      if (entries.some((e) => hudCardWidths.get(e.target) !== e.target.offsetWidth)) scheduleHudNameFit();
+    });
+    hudNameObserver.disconnect();
+    for (const r of app.hudRefs) hudNameObserver.observe(r.card);
+  }
+  scheduleHudNameFit();
 }
 
 function setStableText(el, next) {
@@ -3938,6 +4006,11 @@ async function boot() {
       launchConfiguredMatch();
     },
     startEvent: (eventId) => launchEventMatch(eventId || EVENTS[0].id),
+    setPortFighters: (ids) => {
+      ids.forEach((id, i) => {
+        if (app.ports[i] && ROSTER.some((f) => f.id === id)) app.ports[i].fighterId = id;
+      });
+    },
     setTeamBattle: (on, count = 4) => {
       app.teamBattle = Boolean(on);
       app.playerCount = count;
