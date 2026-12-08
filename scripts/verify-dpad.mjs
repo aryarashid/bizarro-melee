@@ -3928,6 +3928,53 @@ async function runBrowserProof() {
     }
     console.log('PASS: Portrait 360x640, 375x667 (3x DPR) and 390x844 frame all 4 fighters above the HUD cards');
 
+    // B1b. HUD names are never cut off. With the longest roster names, every card name fits on desktop,
+    //      tablet, landscape and portrait phones, in 2P/3P/4P/teams and Event 8, at 0% and at 999%. On
+    //      390x844 the 2P Quick Fight CPU card used to read "CAPTAIN ...", and 4P cut names on tablets.
+    {
+      const LONGEST = ['atticus-khomeini', 'slush-shovelers', 'mr-beep-blob', 'captain-pigeon'];
+      const fitEvidence = [];
+      for (const [vw, vh, touch] of [[1280, 720, false], [1024, 768, true], [844, 390, true], [667, 375, true], [390, 844, true], [360, 640, true]]) {
+        const s = await openFrame({ viewport: { width: vw, height: vh }, hasTouch: touch, isMobile: touch && Math.min(vw, vh) < 500 });
+        const modes = [];
+        for (const cell of ['2P', '3P', '4P', 'teams', 'event8']) {
+          await s.frame.evaluate(([c, ids]) => {
+            const B = window.__BIZARRO_MELEE__;
+            B.setPortFighters(ids);
+            if (c === '2P') B.startQuickMatch();
+            else if (c === 'event8') B.startEvent('ev-final-audit');
+            else { B.setTeamBattle(c === 'teams', c === '3P' ? 3 : 4); B.startMode('vs-stock', 'arguefield'); }
+          }, [cell, LONGEST]);
+          await s.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getMatch()?.status === 'playing', null, { timeout: 10000 });
+          for (const pct of [0, 999]) {
+            const st = await s.frame.evaluate((p) => {
+              const m = window.__BIZARRO_MELEE__.getMatch();
+              for (const f of m.fighters) if (!(f.bossMaxHp > 0)) f.percent = p;
+              // Two frames: one for the HUD to show the new percent, one for a refit to land.
+              return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => {
+                const names = [...document.querySelectorAll('#hud-fighters .hud-card-name')];
+                const cards = [...document.querySelectorAll('#hud-fighters .hud-card')].map((c) => c.getBoundingClientRect());
+                done({
+                  cut: names.map((n) => ({ text: n.textContent, px: n.scrollWidth - n.clientWidth })).filter((n) => n.px > 1),
+                  offscreen: cards.filter((c) => c.left < -1 || c.right > innerWidth + 1).length,
+                  mode: document.getElementById('hud-fighters').className.replace('hud-fighters', '').trim() || 'inline',
+                  pct: document.querySelector('#hud-fighters .hud-pct')?.textContent,
+                });
+              }, 50))));
+            }, pct);
+            assert.equal(st.cut.length, 0, `${vw}x${vh} ${cell} at ${st.pct}: HUD names cut off ${JSON.stringify(st)}`);
+            assert.equal(st.offscreen, 0, `${vw}x${vh} ${cell} at ${st.pct}: HUD card off-screen ${JSON.stringify(st)}`);
+            if (pct === 0) modes.push(`${cell}:${st.mode}`);
+          }
+        }
+        // Wide screens keep the full label: desktop 2P shows the P1/CPU tag inline.
+        if (vw === 1280) assert.equal(modes[0], '2P:inline', `1280x720 2P should keep the full label inline (${modes.join(' ')})`);
+        fitEvidence.push(`${vw}x${vh} ${modes.join(' ')}`);
+        await s.ctx.close();
+      }
+      console.log(`PASS: HUD names fit with the longest roster names at 0% and 999% (${fitEvidence.join('; ')})`);
+    }
+
     // B2. Compact landscape phones 667x375 & 812x375: 4P HUD readability + Event 8 Boss HUD zero overflow & zero touch overlap
     for (const [lw, lh] of [[667, 375], [812, 375]]) {
       const land = await openFrame({ viewport: { width: lw, height: lh }, hasTouch: true, isMobile: true });
