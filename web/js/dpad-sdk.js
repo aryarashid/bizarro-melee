@@ -407,6 +407,15 @@ export function createDpadBridge({
   // cloud read answers and onLate has merged it; local writes and the dirty marker still happen.
   // The `unmerged:` marker keeps the snapshot the session built on, so a reload or another tab merges
   // instead of uploading the unmerged local copy.
+  // Like safeCall, but a failed read rejects instead of looking like an empty slot.
+  function loadRaw(slot) {
+    try {
+      return Promise.resolve(typeof sdk?.saves?.load === 'function' ? sdk.saves.load(slot) : null);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
+
   function holdUntilLateLoad(slot, request, onLate, loadedRaw) {
     const token = (heldSlots.get(slot) ?? 0) + 1;
     heldSlots.set(slot, token);
@@ -454,11 +463,15 @@ export function createDpadBridge({
       if (localObj) handleDirtyOnLoad(slot, localObj);
       void flushSaves();
     };
-    const watch = (p) => Promise.resolve(p).then((v) => v, () => null).then(settle);
+    // A failed read is not an empty slot: keep holding and let the next retry ask again. Only when the
+    // last retry fails too is the slot treated as empty, since a host may reject reads of a never-saved slot.
+    const watch = (p) => Promise.resolve(p).then(settle, () => {
+      if (retries >= LATE_LOAD_RETRIES) void settle(null);
+    });
     // The first read may never answer even once the host recovers, so ask again while the hold lasts.
     const retry = () => {
       if (done || heldSlots.get(slot) !== token) return;
-      void watch(safeCall(sdk?.saves, 'load', [slot]));
+      void watch(loadRaw(slot));
       if (++retries < LATE_LOAD_RETRIES) {
         retryTimer = setTimeout(retry, hostTimeoutMs);
         if (typeof retryTimer?.unref === 'function') retryTimer.unref();
@@ -477,7 +490,7 @@ export function createDpadBridge({
     // An earlier session saved this slot without ever seeing the cloud copy: read and merge it first.
     if (hasCloud && readLocal('unmerged:' + key) != null) {
       const loadedRaw = readLocal(key);
-      holdUntilLateLoad(slot, safeCall(sdk?.saves, 'load', [slot]), onLate, loadedRaw);
+      holdUntilLateLoad(slot, loadRaw(slot), onLate, loadedRaw);
       return parsed(loadedRaw);
     }
     const pending = saves.get(slot);
@@ -491,9 +504,10 @@ export function createDpadBridge({
       // Orphaned dirty marker with missing/corrupted local payload: clear it so cloud recovery can run.
       removeLocal('dirty:' + key);
     }
-    const request = safeCall(sdk?.saves, 'load', [slot]);
+    const raw = loadRaw(slot);
+    const request = raw.catch(() => null);
     const { value: loaded, timedOut } = await hostWait(request, null);
-    if (timedOut && hasCloud) holdUntilLateLoad(slot, request, onLate, readLocal(key));
+    if (timedOut && hasCloud) holdUntilLateLoad(slot, raw, onLate, readLocal(key));
     else heldSlots.delete(slot);
     const remote = parsed(loaded);
     // A save queued during the network read is newer than its response.

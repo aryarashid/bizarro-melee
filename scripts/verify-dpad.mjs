@@ -2087,6 +2087,41 @@ async function runLateCloudLoadUnitTests() {
       assert.ok(calls >= 2, 'The cloud read is retried');
       assert.deepEqual(sent.map((s) => s.data), [{ wins: 251 }], 'The retried read releases the hold with merged progress');
     }
+
+    // A retry that fails is not an empty slot: the hold stays and the next retry merges the cloud copy.
+    {
+      const cloud = { records: JSON.stringify({ wins: 250 }) };
+      let calls = 0;
+      const { store, sent } = makeHost(cloud, 0);
+      globalThis.window.dpad.saves.load = (slot) => (++calls === 1 ? new Promise(() => {})
+        : calls === 2 ? Promise.reject(new Error('temporary read failure')) : Promise.resolve(cloud[slot]));
+      const bridge = createDpadBridge(opts);
+      await bridge.init();
+      await bridge.loadSave('records', {
+        onLate: (late) => { bridge.saveData({ wins: late.wins + 1 }, 'records'); },
+      });
+      void bridge.saveData({ wins: 1 }, 'records');
+      await wait(200);
+      assert.ok(calls >= 3, 'The read is retried after a failed retry');
+      assert.ok(sent.every((s) => s.data.wins !== 1), `A failed read released the unmerged save: ${JSON.stringify(sent)}`);
+      assert.deepEqual(JSON.parse(cloud.records), { wins: 251 }, 'Cloud keeps its 250 wins plus the new one');
+      assert.equal(store.has('bizarro-melee:v1:unmerged:save:records'), false, 'The unmerged marker is cleared after the merge');
+    }
+
+    // A host that rejects every read (some may reject a slot that was never saved) releases the hold once retries run out.
+    {
+      let calls = 0;
+      const { sent } = makeHost({}, 0);
+      globalThis.window.dpad.saves.load = () => { calls++; return Promise.reject(new Error('no such slot')); };
+      const bridge = createDpadBridge({ ...opts, hostTimeoutMs: 5 });
+      await bridge.init();
+      // The first read hangs past the timeout so the slot is held; later reads all reject.
+      globalThis.window.dpad.saves.load = () => (++calls === 1 ? new Promise(() => {}) : Promise.reject(new Error('no such slot')));
+      await bridge.loadSave('records', { onLate: () => {} });
+      void bridge.saveData({ wins: 1 }, 'records');
+      await wait(250);
+      assert.deepEqual(sent.map((s) => s.data), [{ wins: 1 }], 'After the last retry fails, the held save goes out as for an empty slot');
+    }
   } finally {
     if (hadWindow) globalThis.window = prevWindow; else delete globalThis.window;
   }
