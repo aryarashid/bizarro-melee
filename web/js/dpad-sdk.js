@@ -78,6 +78,7 @@ export function createDpadBridge({
   const unpersisted = new Set();
   const saves = new Map();
   const recoveryTimers = new Map();
+  const heldSlots = new Map();
   const readyPeers = new Set();
   const users = new Map();
   let sdk = null;
@@ -394,7 +395,32 @@ export function createDpadBridge({
     claimAndQueueDirty(slot, JSON.stringify(localObj));
   }
 
-  async function loadSave(slot = 'default') {
+  // A boot load that times out has not seen the cloud copy, so a save made from the local fallback
+  // (or from defaults on a new device) must not overwrite it. Cloud writes for the slot wait until the
+  // late load settles and onLate has merged it; local writes and the dirty marker still happen.
+  function holdUntilLateLoad(slot, request, onLate) {
+    const token = (heldSlots.get(slot) ?? 0) + 1;
+    heldSlots.set(slot, token);
+    void Promise.resolve(request).then((late) => late, () => null).then(async (late) => {
+      // Run after the caller's code that follows `await loadSave()`, so onLate sees its post-load state.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      if (heldSlots.get(slot) !== token) return;
+      const remote = parsed(late);
+      if (remote) {
+        try {
+          if (typeof onLate === 'function') onLate(remote);
+        } catch {
+          // A failed merge still releases the hold below, as the pre-hold behaviour did.
+        }
+        if (!saves.get(slot)?.dirty && !readDirtyMarker(slot)) writeLocal('save:' + slot, JSON.stringify(remote));
+      }
+      if (heldSlots.get(slot) !== token) return;
+      heldSlots.delete(slot);
+      void flushSaves();
+    });
+  }
+
+  async function loadSave(slot = 'default', { onLate } = {}) {
     if (typeof slot !== 'string' || !VALID_SLOT.test(slot)) return null;
     const key = 'save:' + slot;
     const local = () => parsed(readLocal(key));
@@ -409,7 +435,10 @@ export function createDpadBridge({
       // Orphaned dirty marker with missing/corrupted local payload: clear it so cloud recovery can run.
       removeLocal('dirty:' + key);
     }
-    const { value: loaded } = await hostWait(safeCall(sdk?.saves, 'load', [slot]), null);
+    const request = safeCall(sdk?.saves, 'load', [slot]);
+    const { value: loaded, timedOut } = await hostWait(request, null);
+    if (timedOut && typeof sdk?.saves?.save === 'function') holdUntilLateLoad(slot, request, onLate);
+    else heldSlots.delete(slot);
     const remote = parsed(loaded);
     // A save queued during the network read is newer than its response.
     if (saves.get(slot)?.dirty || readDirtyMarker(slot)) {
@@ -428,7 +457,7 @@ export function createDpadBridge({
 
   async function flushSaves() {
     if (saveInFlight || saveTimer || !sdk?.saves?.save) return;
-    const queued = [...saves].filter(([, entry]) => entry.dirty && entry.queued);
+    const queued = [...saves].filter(([slot, entry]) => entry.dirty && entry.queued && !heldSlots.has(slot));
     if (!queued.length) return;
     const now = Date.now();
     const next = queued.find(([, entry]) => entry.retryAt <= now);

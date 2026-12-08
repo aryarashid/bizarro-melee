@@ -1289,6 +1289,9 @@ async function runUnitTests() {
   await runReliabilityWave2UnitTests();
   await runWave6UnitTests();
   await runSiteMetadataAndSecurityUnitTests();
+  // Last, so the existing save tests keep their timing (the bridge's save timer is unref'd in Node).
+  await runLateCloudLoadUnitTests();
+  await runStarKoEndUnitTests();
 }
 
 async function runSiteMetadataAndSecurityUnitTests() {
@@ -1929,6 +1932,165 @@ async function runSaveRetryUnitTests() {
 }
 
 // A dpad host call that never settles must not block boot (boot awaits init + 3 save loads before the frame loop).
+// A boot load that times out has not seen the cloud copy. Saves made meanwhile stay local until the late
+// copy is merged; they must never overwrite it from defaults or a stale local copy.
+async function runLateCloudLoadUnitTests() {
+  const { createDpadBridge } = await import('../web/js/dpad-sdk.js');
+  const hadWindow = 'window' in globalThis;
+  const prevWindow = globalThis.window;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const makeHost = (cloud, loadMs, withStorage = true) => {
+    const store = new Map();
+    const sent = [];
+    globalThis.window = {
+      ...(withStorage ? { localStorage: {
+        getItem: (k) => (store.has(k) ? store.get(k) : null),
+        setItem: (k, v) => { store.set(k, String(v)); },
+        removeItem: (k) => { store.delete(k); },
+      } } : {}),
+      dpad: {
+        version: 2,
+        init: async () => ({ version: 2, player: { id: 'u', name: 'P' } }),
+        player: { get: async () => ({ id: 'u', name: 'P' }) },
+        requestStats: async () => true,
+        saves: {
+          load: (slot) => new Promise((r) => setTimeout(() => r(cloud[slot] ?? null), loadMs)),
+          save: async (data, slot) => { cloud[slot] = data; sent.push({ slot, data: JSON.parse(data) }); return true; },
+        },
+      },
+    };
+    return { store, sent };
+  };
+  const opts = { hostTimeoutMs: 30, saveIntervalMs: 0, saveRetryMs: 5 };
+  try {
+    for (const withStorage of [true, false]) {
+      const cloud = { records: JSON.stringify({ wins: 250, events: ['a', 'b'] }) };
+      const { sent } = makeHost(cloud, 90, withStorage);
+      const bridge = createDpadBridge(opts);
+      await bridge.init();
+      let lateSeen = null;
+      let mine = { wins: 0, events: [] };
+      const loaded = await bridge.loadSave('records', {
+        onLate: (late) => {
+          lateSeen = late;
+          mine = { wins: late.wins + mine.wins, events: [...new Set([...late.events, ...mine.events])] };
+          bridge.saveData(mine, 'records');
+        },
+      });
+      assert.equal(loaded, null, 'The timed-out load returns the empty local copy');
+      mine = { wins: 1, events: [] };
+      void bridge.saveData(mine, 'records');
+      await wait(40);
+      assert.equal(sent.length, 0, `storage=${withStorage}: a save from defaults must wait for the timed-out cloud load`);
+      await wait(150);
+      assert.deepEqual(lateSeen, { wins: 250, events: ['a', 'b'] }, 'onLate receives the late cloud copy');
+      assert.deepEqual(JSON.parse(cloud.records), { wins: 251, events: ['a', 'b'] },
+        `storage=${withStorage}: cloud progress was overwritten instead of merged`);
+    }
+
+    // A late copy with nothing to merge is mirrored locally and leaves the cloud untouched.
+    {
+      const cloud = { settings: JSON.stringify({ muted: true }) };
+      const { store, sent } = makeHost(cloud, 60);
+      const bridge = createDpadBridge(opts);
+      await bridge.init();
+      assert.equal(await bridge.loadSave('settings', { onLate: () => {} }), null);
+      await wait(120);
+      assert.equal(sent.length, 0, 'Nothing is written to the cloud when the player changed nothing');
+      assert.equal(store.get('bizarro-melee:v1:save:settings'), JSON.stringify({ muted: true }), 'Late cloud copy is mirrored locally');
+    }
+
+    // No cloud save at all: the held local write goes out once the late load answers.
+    {
+      const cloud = {};
+      const { sent } = makeHost(cloud, 60);
+      const bridge = createDpadBridge(opts);
+      await bridge.init();
+      assert.equal(await bridge.loadSave('records'), null);
+      void bridge.saveData({ wins: 1 }, 'records');
+      await wait(20);
+      assert.equal(sent.length, 0, 'Held until the late load answers');
+      await wait(120);
+      assert.deepEqual(sent.map((s) => s.data), [{ wins: 1 }], 'An empty cloud slot releases the held save');
+    }
+  } finally {
+    if (hadWindow) globalThis.window = prevWindow; else delete globalThis.window;
+  }
+  console.log('PASS: Saves made before a timed-out cloud load answers are held and merged, never overwrite cloud progress');
+}
+
+// A Star KO delays the final-stock loss for its animation. A fighter KO'd that way must never be the winner.
+async function runStarKoEndUnitTests() {
+  const { createMatch, stepMatch } = await import('../web/js/physics.js');
+  const { STATE } = await import('../web/js/constants.js');
+  const setup = (players) => createMatch({
+    mode: 'vs-stock', stageId: 'final-obligation', stocks: 1, timeSeconds: 0, itemFrequency: 'off', introFrames: 0, players,
+  });
+  const launch = (m, f, where) => Object.assign(f, {
+    grounded: false, onPlatformId: null, state: STATE.AIRBORNE, x: 0, vx: 0, vy: 0, kbVx: 0, kbVy: 0,
+    y: where === 'top' ? m.stage.blastzones.top + 5 : m.stage.blastzones.bottom - 5,
+  });
+  const ffa = () => setup([0, 1, 2].map((port) => ({ port, fighterId: 'bario' })));
+
+  // Same frame, every port order: the result must not depend on who took the top blastzone.
+  for (const topPort of [0, 1, 2]) {
+    const m = ffa();
+    for (const f of m.fighters) launch(m, f, f.port === topPort ? 'top' : 'bottom');
+    stepMatch(m);
+    assert.equal(m.status, 'playing', `topPort=${topPort}: a fighter mid Star KO won the match (winner ${m.winnerPort})`);
+    assert.equal(m.suddenDeath, true, `topPort=${topPort}: a three-way same-frame KO goes to Sudden Death`);
+    assert.deepEqual(m.fighters.map((f) => f.stocks), [1, 1, 1], `topPort=${topPort}: all three tied fighters are in Sudden Death`);
+  }
+
+  // Staggered: P1 is Star KO'd first, then the other two fall on later frames inside the 54-frame window.
+  {
+    const m = ffa();
+    launch(m, m.fighters[0], 'top');
+    stepMatch(m);
+    assert.ok(m.fighters[0].starKoTimer > 0, 'P1 is in a Star KO');
+    for (let i = 0; i < 5; i++) stepMatch(m);
+    launch(m, m.fighters[2], 'bottom');
+    stepMatch(m);
+    assert.equal(m.status, 'playing', 'Two fighters still in after P3 falls');
+    for (let i = 0; i < 5; i++) stepMatch(m);
+    launch(m, m.fighters[1], 'bottom');
+    stepMatch(m);
+    assert.notEqual(m.winnerPort, 0, 'P1 was Star KO\'d first and must not win when the others fall during its animation');
+    assert.equal(m.suddenDeath, true, 'The Star KO\'d fighter and the last faller are settled together, as in a same-frame KO');
+    assert.equal(m.fighters[2].state, STATE.DEAD, 'P3, out before them, is not in Sudden Death');
+    for (let i = 0; i < 200; i++) stepMatch(m);
+    assert.ok(m.fighters.every((f) => !(f.starKoTimer > 0)), 'No Star KO timer is left frozen');
+  }
+
+  // A pending Star KO with stocks left still wins once everyone else is out.
+  {
+    const m = setup([0, 1, 2].map((port) => ({ port, fighterId: 'bario' })));
+    m.fighters[0].stocks = 2;
+    launch(m, m.fighters[0], 'top');
+    stepMatch(m);
+    launch(m, m.fighters[1], 'bottom');
+    launch(m, m.fighters[2], 'bottom');
+    stepMatch(m);
+    assert.equal(m.status, 'ended');
+    assert.equal(m.winnerPort, 0, 'A fighter with a stock left after its Star KO wins');
+    assert.equal(m.suddenDeath, false);
+  }
+
+  // Teams: a final-stock Star KO with a teammate still standing gives that team the win.
+  {
+    const m = setup([0, 1, 2, 3].map((port) => ({ port, fighterId: 'bario', team: port % 2 ? 'blue' : 'red' })));
+    launch(m, m.fighters[0], 'top');
+    stepMatch(m);
+    assert.ok(m.fighters[0].starKoTimer > 0, 'Red P1 is in a Star KO');
+    launch(m, m.fighters[1], 'bottom');
+    launch(m, m.fighters[3], 'bottom');
+    stepMatch(m);
+    assert.equal(m.status, 'ended');
+    assert.equal(m.winningTeam, 'red', 'Red P3 is still standing, so red wins');
+  }
+  console.log('PASS: A final-stock Star KO cannot win; same-frame KOs resolve the same in every port order');
+}
+
 async function runHostStallUnitTests() {
   const { createDpadBridge } = await import('../web/js/dpad-sdk.js');
   const hadWindow = 'window' in globalThis;
@@ -5166,6 +5328,53 @@ async function runBrowserProof() {
       assert.ok(stallFrame > 5, `Hung dpad ${hang} froze the game: Quick Fight stuck at frame ${stallFrame} after 10s`);
       await st.ctx.close();
       console.log(`PASS: Hung dpad host ${hang} still boots and plays (frame ${stallFrame})`);
+    }
+
+    // D3. A cloud load slower than the boot timeout on a device with no local copy: boot goes on with
+    // default records, but the first finished match must not overwrite the cloud progress with them.
+    {
+      const slowLoad = {
+        fn: () => {
+          const cloud = {
+            records: JSON.stringify({ matchesWon: 250, kosScored: 900, homerunBest: 777, clearedEvents: ['ev-20xx-mirror', 'ev-giant-hoa'] }),
+          };
+          window.__cloudSaves = [];
+          window.dpad = {
+            version: 2,
+            init: async () => ({ version: 2, player: { id: 'u-slow', name: 'Slow' } }),
+            player: { get: async () => ({ id: 'u-slow', name: 'Slow' }) },
+            requestStats: async () => true,
+            saves: {
+              load: (slot) => new Promise((r) => setTimeout(() => r(cloud[slot] ?? null), 6500)),
+              save: async (data, slot) => { cloud[slot] = data; window.__cloudSaves.push({ slot, data }); return true; },
+            },
+          };
+        },
+      };
+      const sl = await openFrame({ __initScript: slowLoad });
+      await sl.frame.waitForFunction(() => window.__BIZARRO_MELEE__?.getState().screen === 'title', null, { timeout: 8000 });
+      // Boot only finishes once the timed-out loads return; the match below is played before the cloud answers.
+      await sl.frame.waitForFunction(() => window.__BIZARRO_MELEE__.getState().attractFrame > 0, null, { timeout: 9000 });
+      await sl.frame.evaluate(() => {
+        window.__BIZARRO_MELEE__.startQuickMatch();
+        const m = window.__BIZARRO_MELEE__.getMatch();
+        m.fighters[0].kos = 2;
+        m.status = 'ended';
+        m.winnerPort = 0;
+        window.__BIZARRO_MELEE__.showResults();
+      });
+      await sl.page.waitForTimeout(400);
+      const early = await sl.frame.evaluate(() => window.__cloudSaves.filter((s) => s.slot === 'records').length);
+      assert.equal(early, 0, 'Records must not reach the cloud before the timed-out cloud load has been merged');
+      await sl.frame.waitForFunction(() => window.__cloudSaves.some((s) => s.slot === 'records'), null, { timeout: 8000 });
+      await sl.page.waitForTimeout(300);
+      const lastRecords = await sl.frame.evaluate(() => JSON.parse(window.__cloudSaves.filter((s) => s.slot === 'records').at(-1).data));
+      assert.equal(lastRecords.matchesWon, 251, `Cloud wins were overwritten: ${JSON.stringify(lastRecords)}`);
+      assert.equal(lastRecords.kosScored, 902, 'KOs from the match are added to the cloud total');
+      assert.equal(lastRecords.homerunBest, 777, 'Cloud bests survive');
+      assert.deepEqual([...lastRecords.clearedEvents].sort(), ['ev-20xx-mirror', 'ev-giant-hoa'], 'Cleared events survive');
+      await sl.ctx.close();
+      console.log('PASS: A cloud load slower than the boot timeout is merged, not overwritten, by the first match (251 wins)');
     }
 
     // E. Live Two-Peer Browser Online Lockstep E2E (Lobby handshake -> Match sync -> Guest Results credit -> Disconnect abort)
