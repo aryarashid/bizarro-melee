@@ -4526,7 +4526,17 @@ function endConditions(match) {
       }
     }
   }
-  const alive = match.fighters.filter((f) => f.state !== S.DEAD);
+  let alive = match.fighters.filter((f) => f.state !== S.DEAD);
+  // A Star KO only delays the stock loss for its animation. Once nobody else is left standing, settle
+  // final-stock Star KOs on this frame, as if they had crossed now, so a KO'd fighter cannot win.
+  if (match.mode !== MODE.VS_TIME && alive.length && alive.every((f) => f.starKoTimer > 0)) {
+    for (const f of alive) {
+      if (f.stocks > 1) continue;
+      knockout(match, f, 'top', true);
+      knockedOut.push(f);
+    }
+    alive = match.fighters.filter((f) => f.state !== S.DEAD);
+  }
   const lastSide = alive.length <= 1 || alive.every((f) => teammates(alive[0], f));
   if (match.suddenDeath) {
     if (lastSide) finish(match, alive[0], true);

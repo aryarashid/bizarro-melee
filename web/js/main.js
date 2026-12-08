@@ -138,10 +138,33 @@ const app = {
   settingsLoaded: false,
   controllerLoaded: false,
   preloadControllerChanges: [],
+  controllerEdits: 0,
   resultsInputLockUntil: 0,
   recordsBoardReqId: 0,
   activeBoardId: 'homerun-distance',
 };
+
+const RECORD_COUNTERS = ['matchesWon', 'kosScored', 'wavedashes', 'classicClears'];
+
+// Copies only known record fields with sane types onto the defaults. A bad value (a string total, or the
+// null that JSON.stringify writes for NaN) would otherwise be shown and re-saved after every match.
+function sanitizeRecords(saved) {
+  const clean = {
+    matchesWon: 0, kosScored: 0, wavedashes: 0, classicClears: 0,
+    homerunBest: 0, classicBest: 0, targetsBestMs: 0, multimanBest: 0, clearedEvents: [],
+  };
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return clean;
+  const validEventIds = new Set(EVENTS.map((ev) => ev.id));
+  for (const [key, fallback] of Object.entries(clean)) {
+    const v = saved[key];
+    if (Array.isArray(fallback)) {
+      if (Array.isArray(v)) clean[key] = [...new Set(v.filter((id) => typeof id === 'string' && validEventIds.has(id)))];
+    } else if (Number.isFinite(v) && v >= 0) {
+      clean[key] = v;
+    }
+  }
+  return clean;
+}
 
 // Buttons mashed during the GAME! banner must not act on Results the moment it opens.
 const RESULTS_INPUT_LOCK_MS = 1000;
@@ -225,6 +248,7 @@ function applySettings(s) {
 // Every Controller Config change goes through here. Before the saved config has loaded the change is
 // applied now and replayed on top of the saved config later, instead of saving defaults over it.
 function changeController(change) {
+  app.controllerEdits++;
   change();
   if (!app.controllerLoaded) {
     app.preloadControllerChanges.push(change);
@@ -4008,25 +4032,46 @@ async function boot() {
     pill.hidden = false;
   }
 
-  const savedRec = await dpad.loadSave('records');
-  if (savedRec && typeof savedRec === 'object' && !Array.isArray(savedRec)) {
-    // Copy only known fields with sane types. A bad value (a string total, or the null that
-    // JSON.stringify writes for NaN) would otherwise be shown and re-saved after every match.
-    const validEventIds = new Set(EVENTS.map((ev) => ev.id));
-    for (const [key, fallback] of Object.entries(app.records)) {
-      const v = savedRec[key];
-      if (Array.isArray(fallback)) {
-        if (Array.isArray(v)) {
-          app.records[key] = [...new Set(v.filter((id) => typeof id === 'string' && validEventIds.has(id)))];
-        }
-      } else if (Number.isFinite(v) && v >= 0) {
-        app.records[key] = v;
-      }
-    }
+  const refreshRecordsUi = () => {
     if (app.screen === 'events') buildEventsGrid();
     else if (app.screen === 'records') openRecordsBoard(app.activeBoardId);
+  };
+  // A cloud copy that arrives after the boot load timed out (the bridge holds cloud writes until now).
+  // `base` is the copy the unmerged local records were built on; what was played since is added on top
+  // of whichever of base and cloud is further along.
+  const mergeLateRecords = (late, meta = {}) => {
+    const cloud = sanitizeRecords(late);
+    const base = sanitizeRecords(meta.base);
+    for (const key of RECORD_COUNTERS) {
+      const gained = Math.max(0, app.records[key] - base[key]);
+      app.records[key] = Math.max(base[key], cloud[key]) + gained;
+    }
+    for (const key of ['homerunBest', 'classicBest', 'multimanBest']) app.records[key] = Math.max(app.records[key], cloud[key]);
+    const times = [app.records.targetsBestMs, cloud.targetsBestMs].filter((ms) => ms > 0);
+    app.records.targetsBestMs = times.length ? Math.min(...times) : 0;
+    app.records.clearedEvents = [...new Set([...cloud.clearedEvents, ...app.records.clearedEvents])];
+    if (JSON.stringify(app.records) !== JSON.stringify(cloud)) dpad.saveData(app.records, 'records');
+    refreshRecordsUi();
+  };
+  const savedRec = await dpad.loadSave('records', { onLate: mergeLateRecords });
+  if (savedRec && typeof savedRec === 'object' && !Array.isArray(savedRec)) {
+    app.records = sanitizeRecords(savedRec);
+    refreshRecordsUi();
   }
-  const savedSet = await dpad.loadSave('settings');
+
+  // Settings the player changed since boot began win over a late cloud copy; the rest come from it.
+  let loadedSettings = null;
+  const editedSettings = new Set();
+  const savedSet = await dpad.loadSave('settings', {
+    onLate: (late) => {
+      const now = settingsSnapshot();
+      for (const [k, v] of Object.entries(now)) if (v !== loadedSettings?.[k]) editedSettings.add(k);
+      const kept = Object.fromEntries([...editedSettings].map((k) => [k, now[k]]));
+      applySettings(late);
+      applySettings(kept);
+      if (editedSettings.size) persistSettings();
+    },
+  });
   // The title screen is live while saves load. Keep what the player changed meanwhile on top of the save.
   const current = settingsSnapshot();
   const changedDuringLoad = Object.fromEntries(Object.entries(current).filter(([k, v]) => v !== bootSettings[k]));
@@ -4034,8 +4079,21 @@ async function boot() {
   applySettings(changedDuringLoad);
   app.settingsLoaded = true;
   if (Object.keys(changedDuringLoad).length) persistSettings();
+  for (const k of Object.keys(changedDuringLoad)) editedSettings.add(k);
+  loadedSettings = settingsSnapshot();
 
-  const savedCtrl = await dpad.loadSave('controller');
+  let loadedCtrl = null;
+  const savedCtrl = await dpad.loadSave('controller', {
+    onLate: (late) => {
+      // A player who changed any control since boot began keeps their whole config.
+      if (app.controllerEdits || JSON.stringify(input.getConfig()) !== loadedCtrl) {
+        dpad.saveData(input.getConfig(), 'controller');
+        return;
+      }
+      input.setConfig(late);
+      if (app.screen === 'controller') syncControllerScreen();
+    },
+  });
   if (savedCtrl && typeof savedCtrl === 'object' && !Array.isArray(savedCtrl)) {
     input.setConfig(savedCtrl);
   }
@@ -4043,6 +4101,7 @@ async function boot() {
   for (const change of controllerChanges) change();
   app.controllerLoaded = true;
   if (controllerChanges.length) dpad.saveData(input.getConfig(), 'controller');
+  loadedCtrl = JSON.stringify(input.getConfig());
   if (app.screen === 'controller') syncControllerScreen();
 
   requestAnimationFrame(frameLoop);
