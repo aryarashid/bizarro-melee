@@ -29,6 +29,12 @@
       "headers": [
         { "key": "Content-Type", "value": "model/gltf-binary" }
       ]
+    },
+    {
+      "source": "/404.html",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
     }
   ]
 }
