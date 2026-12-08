@@ -1303,18 +1303,28 @@ async function runSiteMetadataAndSecurityUnitTests() {
   const termsHtml = fs.readFileSync(path.join(webDir, 'terms.html'), 'utf8');
   const robotsTxt = fs.readFileSync(path.join(webDir, 'robots.txt'), 'utf8');
   const sitemapXml = fs.readFileSync(path.join(webDir, 'sitemap.xml'), 'utf8');
+  const notFoundHtml = fs.readFileSync(path.join(webDir, '404.html'), 'utf8');
   const vercelJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
   const dependabotYml = fs.readFileSync(path.join(ROOT, '.github', 'dependabot.yml'), 'utf8');
 
   assert.ok(robotsTxt.includes('Sitemap: https://bizarro-melee.vercel.app/sitemap.xml'), 'robots.txt must declare sitemap URL');
-  for (const loc of [
+  const expectedSitemapLocs = [
     'https://bizarro-melee.vercel.app/',
     'https://bizarro-melee.vercel.app/support.html',
     'https://bizarro-melee.vercel.app/privacy.html',
     'https://bizarro-melee.vercel.app/terms.html',
-  ]) {
-    assert.ok(sitemapXml.includes(`<loc>${loc}</loc>`), `sitemap.xml missing ${loc}`);
+  ];
+  for (const loc of expectedSitemapLocs) {
+    const escapedLoc = loc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.match(
+      sitemapXml,
+      new RegExp(`<url>\\s*<loc>${escapedLoc}</loc>\\s*<lastmod>\\d{4}-\\d{2}-\\d{2}</lastmod>\\s*</url>`),
+      `sitemap.xml missing <loc> + YYYY-MM-DD <lastmod> entry for ${loc}`
+    );
   }
+  assert.ok(notFoundHtml.includes('<meta name="robots" content="noindex, nofollow">'), 'web/404.html missing noindex, nofollow robots meta');
+  assert.ok(notFoundHtml.includes('<meta name="color-scheme" content="dark">'), 'web/404.html missing color-scheme meta');
+  assert.ok(notFoundHtml.includes('href="/"'), 'web/404.html must use root-relative links');
 
   const ogCardPath = path.join(webDir, 'assets', 'og-card.png');
   assert.ok(fs.existsSync(ogCardPath), 'web/assets/og-card.png must exist');
@@ -1361,6 +1371,11 @@ async function runSiteMetadataAndSecurityUnitTests() {
   for (const key of ['X-Content-Type-Options', 'Referrer-Policy', 'X-Frame-Options', 'Permissions-Policy', 'Content-Security-Policy']) {
     assert.ok(headerKeys.has(key), `vercel.json missing security header ${key}`);
   }
+  const notFoundHeaderRule = (vercelJson.headers || []).find((r) => r.source === '/404.html');
+  assert.ok(
+    notFoundHeaderRule && (notFoundHeaderRule.headers || []).some((h) => h.key === 'X-Robots-Tag' && /noindex/i.test(h.value)),
+    'vercel.json missing X-Robots-Tag noindex header rule for /404.html'
+  );
 
   assert.ok(dependabotYml.includes('package-ecosystem: "github-actions"'), '.github/dependabot.yml must monitor github-actions');
   console.log('PASS: SEO metadata, JSON-LD VideoGame schema, Vercel security headers, and Dependabot config validated');

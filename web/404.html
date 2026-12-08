@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0d0a1f">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Page Not Found | Bizarro Melee</title>
+  <meta name="description" content="The requested page could not be found on Bizarro Melee.">
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <style>
+    :root {
+      --bg: #0d0a1f;
+      --panel: #171333;
+      --border: #2f285e;
+      --ink: #f3f1ff;
+      --ink-dim: #c1bce0;
+      --accent: #7ae5ff;
+      --accent-hover: #a8f0ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--ink);
+      font: 1rem/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      overflow-wrap: break-word;
+    }
+    .skip-link {
+      position: absolute;
+      left: max(12px, env(safe-area-inset-left));
+      top: max(12px, env(safe-area-inset-top));
+      padding: 10px 16px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      background: var(--panel);
+      color: var(--ink);
+      border: 2px solid var(--accent);
+      border-radius: 8px;
+      text-decoration: none;
+      transform: translateY(-200%);
+    }
+    .skip-link:focus, .skip-link:focus-visible { transform: translateY(0); outline: 3px solid var(--accent); outline-offset: 3px; }
+    .page {
+      max-width: 48rem;
+      margin: 0 auto;
+      padding: max(24px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) calc(56px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px 20px;
+      padding-bottom: 18px;
+      margin-bottom: 28px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 44px;
+      color: var(--ink);
+      text-decoration: none;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    nav { display: flex; flex-wrap: wrap; gap: 6px; }
+    nav a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      padding: 0 12px;
+      border-radius: 8px;
+      color: var(--ink-dim);
+      text-decoration: none;
+    }
+    nav a:hover { color: var(--ink); text-decoration: underline; }
+    h1 { font-size: clamp(1.9rem, 5vw, 2.75rem); line-height: 1.15; margin: 0 0 12px; }
+    p { color: var(--ink-dim); }
+    a { color: var(--accent); }
+    a:hover { color: var(--accent-hover); }
+    a:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+    .lede { font-size: 1.125rem; color: var(--ink); margin-top: 0; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px 22px;
+      margin: 22px 0;
+    }
+    .cta {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      padding: 0 18px;
+      margin-top: 8px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: var(--bg);
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .cta:hover { background: var(--accent-hover); color: var(--bg); }
+    footer {
+      margin-top: 48px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 20px;
+      font-size: 0.9rem;
+      color: var(--ink-dim);
+    }
+    @media (forced-colors: active) {
+      .cta { border: 2px solid Highlight; }
+      .card { border-color: CanvasText; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <div class="page">
+    <header>
+      <a class="brand" href="/">
+        <img src="/assets/icon.svg" alt="" width="32" height="32">
+        <span>Bizarro Melee</span>
+      </a>
+      <nav aria-label="Primary">
+        <a href="/">Play</a>
+        <a href="/support.html">Support</a>
+        <a href="/privacy.html">Privacy</a>
+        <a href="/terms.html">Terms</a>
+      </nav>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <h1>404: Page not found</h1>
+      <p class="lede">That URL does not exist on Bizarro Melee.</p>
+
+      <section class="card" aria-label="Return to game">
+        <p>The link may be outdated or mistyped. Jump back into the arena or check the support page.</p>
+        <a class="cta" href="/">Play Bizarro Melee</a>
+      </section>
+    </main>
+
+    <footer>
+      <nav aria-label="Footer">
+        <a href="/">Play</a>
+        <a href="/support.html">Support</a>
+        <a href="/privacy.html">Privacy</a>
+        <a href="/terms.html">Terms</a>
+      </nav>
+      <span>&copy; 2026 Rubix Labs, Inc.</span>
+    </footer>
+  </div>
+</body>
+</html>
