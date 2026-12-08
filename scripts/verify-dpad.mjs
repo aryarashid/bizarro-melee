@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
@@ -1289,6 +1290,7 @@ async function runUnitTests() {
   await runReliabilityWave2UnitTests();
   await runWave6UnitTests();
   await runSiteMetadataAndSecurityUnitTests();
+  await runVercelAnalyticsUnitTests();
   // Last, so the existing save tests keep their timing (the bridge's save timer is unref'd in Node).
   await runLateCloudLoadUnitTests();
   await runStarKoEndUnitTests();
@@ -1379,6 +1381,173 @@ async function runSiteMetadataAndSecurityUnitTests() {
 
   assert.ok(dependabotYml.includes('package-ecosystem: "github-actions"'), '.github/dependabot.yml must monitor github-actions');
   console.log('PASS: SEO metadata, JSON-LD VideoGame schema, Vercel security headers, and Dependabot config validated');
+}
+
+async function runVercelAnalyticsUnitTests() {
+  const webDir = path.join(ROOT, 'web');
+  const loaderPath = path.join(webDir, 'vercel-analytics.js');
+  assert.ok(fs.existsSync(loaderPath), 'web/vercel-analytics.js must exist');
+  const loaderSource = fs.readFileSync(loaderPath, 'utf8');
+
+  // 1. Public web HTML pages link /vercel-analytics.js; privacy policy discloses cookieless analytics; CSP allows same-origin insights.
+  for (const name of ['index.html', 'support.html', 'privacy.html', 'terms.html', '404.html']) {
+    const html = fs.readFileSync(path.join(webDir, name), 'utf8');
+    assert.ok(
+      html.includes('<script defer src="/vercel-analytics.js"></script>'),
+      `web/${name} must link deferred /vercel-analytics.js loader`
+    );
+  }
+  const privacyHtml = fs.readFileSync(path.join(webDir, 'privacy.html'), 'utf8');
+  assert.match(privacyHtml, /cookieless Vercel Web Analytics/i, 'web/privacy.html must disclose cookieless Vercel Web Analytics');
+  assert.match(privacyHtml, /tracking-free/i, 'web/privacy.html must confirm offline/dpad builds remain tracking-free');
+
+  const vercelJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
+  const globalRule = (vercelJson.headers || []).find((r) => r.source === '/(.*)');
+  const cspHeader = (globalRule?.headers || []).find((h) => h.key === 'Content-Security-Policy')?.value || '';
+  assert.match(cspHeader, /script-src[^;]*'self'/, 'CSP script-src must allow same-origin /_vercel/insights/script.js');
+  assert.match(cspHeader, /connect-src[^;]*'self'/, 'CSP connect-src must allow same-origin /_vercel/insights/* beacons');
+  const insightsCacheRule = (vercelJson.headers || []).find(
+    (r) => typeof r.source === 'string' && r.source.includes('_vercel/insights') &&
+      (r.headers || []).some((h) => h.key.toLowerCase() === 'cache-control' && /immutable/i.test(h.value))
+  );
+  assert.equal(insightsCacheRule, undefined, 'vercel.json must not set immutable cache headers on /_vercel/insights/*');
+
+  // 2. Runtime gating behavior across allowed and blocked environments.
+  function runLoaderInEnv({
+    url = 'https://bizarro-melee.vercel.app/',
+    onLine = true,
+    embedded = false,
+    crossOriginTopThrows = false,
+    globals = {},
+    dataset = {},
+    existingInsightsScript = false,
+  } = {}) {
+    const parsed = new URL(url);
+    const appended = [];
+    const doc = {
+      documentElement: { dataset, appendChild: (el) => appended.push(el) },
+      head: { appendChild: (el) => appended.push(el) },
+      body: { appendChild: (el) => appended.push(el) },
+      createElement: (tag) => ({ tagName: tag.toUpperCase(), defer: false, src: '' }),
+      querySelector: (sel) => {
+        if (sel === 'script[src="/_vercel/insights/script.js"]') {
+          if (existingInsightsScript || appended.some((el) => el.src === '/_vercel/insights/script.js')) {
+            return { src: '/_vercel/insights/script.js' };
+          }
+        }
+        return null;
+      },
+    };
+    const win = {
+      location: { protocol: parsed.protocol, hostname: parsed.hostname, href: parsed.href },
+      ...globals,
+    };
+    win.self = win;
+    if (crossOriginTopThrows) {
+      Object.defineProperty(win, 'top', {
+        get() {
+          throw new Error('SecurityError: Blocked a frame with origin');
+        },
+      });
+    } else {
+      win.top = embedded ? {} : win;
+    }
+    const nav = { onLine };
+    const ctx = vm.createContext({ window: win, document: doc, navigator: nav });
+    vm.runInContext(loaderSource, ctx, { filename: 'web/vercel-analytics.js' });
+    return { appended, win };
+  }
+
+  // Allowed public Vercel origins
+  for (const allowedUrl of [
+    'https://bizarro-melee.vercel.app/',
+    'https://bizarro-melee.vercel.app/privacy.html',
+    'https://bizarro-melee-git-main-aryas-projects.vercel.app/',
+  ]) {
+    const res = runLoaderInEnv({ url: allowedUrl });
+    assert.equal(res.appended.length, 1, `Expected analytics script injection for ${allowedUrl}`);
+    assert.equal(res.appended[0].src, '/_vercel/insights/script.js');
+    assert.equal(res.appended[0].defer, true);
+    assert.equal(typeof res.win.va, 'function', `Expected window.va queue init for ${allowedUrl}`);
+  }
+
+  // Idempotent when script is already present
+  const dupRes = runLoaderInEnv({ url: 'https://bizarro-melee.vercel.app/', existingInsightsScript: true });
+  assert.equal(dupRes.appended.length, 0, 'Loader must not inject duplicate /_vercel/insights/script.js tags');
+
+  // Blocked protocols, hosts, offline, embedded, dpad, and native environments
+  const blockedCases = [
+    ['file: protocol', { url: 'file:///Users/player/bizarro-melee/web/index.html' }],
+    ['insecure http:', { url: 'http://bizarro-melee.vercel.app/' }],
+    ['http localhost', { url: 'http://localhost:4173/' }],
+    ['https localhost', { url: 'https://localhost/' }],
+    ['http 127.0.0.1', { url: 'http://127.0.0.1:4173/' }],
+    ['https 127.0.0.1', { url: 'https://127.0.0.1/' }],
+    ['ipv6 loopback', { url: 'https://[::1]/' }],
+    ['0.0.0.0', { url: 'https://0.0.0.0/' }],
+    ['.localhost subdomain', { url: 'https://bizarro.localhost/' }],
+    ['.local host', { url: 'https://bizarro.local/' }],
+    ['dpad.games host', { url: 'https://dpad.games/play/bizarro-melee' }],
+    ['subdomain dpad.games host', { url: 'https://cdn.dpad.games/bizarro-melee/' }],
+    ['bare vercel.app apex', { url: 'https://vercel.app/' }],
+    ['lookalike suffix', { url: 'https://bizarro-melee.vercel.app.evil.com/' }],
+    ['hyphenated lookalike', { url: 'https://evil-vercel.app/' }],
+    ['offline navigator', { onLine: false }],
+    ['embedded iframe', { embedded: true }],
+    ['cross-origin iframe throws', { crossOriginTopThrows: true }],
+    ['dpad global', { globals: { dpad: {} } }],
+    ['Z2H legacy dpad global', { globals: { Z2H: {} } }],
+    ['Capacitor native build', { globals: { Capacitor: {} } }],
+    ['Cordova native build', { globals: { cordova: {} } }],
+    ['ReactNativeWebView', { globals: { ReactNativeWebView: {} } }],
+    ['WKWebView messageHandlers', { globals: { webkit: { messageHandlers: {} } } }],
+    ['Electron runtime', { globals: { process: { versions: { electron: '32.0.0' } } } }],
+    ['Tauri runtime', { globals: { __TAURI__: {} } }],
+    ['offlineBuild dataset marker', { dataset: { offlineBuild: 'true' } }],
+    ['dpadBuild dataset marker', { dataset: { dpadBuild: 'true' } }],
+  ];
+  for (const [label, opts] of blockedCases) {
+    const res = runLoaderInEnv(opts);
+    assert.equal(res.appended.length, 0, `Analytics loader MUST be blocked for ${label}`);
+    assert.equal(res.win.va, undefined, `window.va MUST stay undefined for ${label}`);
+  }
+
+  // 3. Build regression test: dpad/offline ZIP strips loader and contains zero analytics scripts/references.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bizarro-analytics-zip-'));
+  const tmpZip = path.join(tmpDir, 'dpad-check.zip');
+  const tmpExtract = path.join(tmpDir, 'extracted');
+  try {
+    cp.execFileSync('python3', [path.join(ROOT, 'scripts', 'build-dpad.py'), tmpZip], { stdio: 'pipe' });
+    cp.execFileSync('unzip', ['-q', tmpZip, '-d', tmpExtract]);
+
+    const walk = (dir) => {
+      const out = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...walk(full));
+        else out.push(path.relative(tmpExtract, full).split(path.sep).join('/'));
+      }
+      return out;
+    };
+    const packagedFiles = walk(tmpExtract);
+    assert.ok(!packagedFiles.includes('vercel-analytics.js'), 'dpad ZIP must NOT include vercel-analytics.js');
+    assert.ok(!packagedFiles.some((f) => f.includes('_vercel/insights')), 'dpad ZIP must NOT include _vercel/insights files');
+
+    for (const rel of ['index.html', 'support.html', 'privacy.html', 'terms.html']) {
+      assert.ok(packagedFiles.includes(rel), `dpad ZIP missing expected HTML file ${rel}`);
+    }
+    for (const rel of packagedFiles) {
+      if (rel.endsWith('.html') || rel.endsWith('.js')) {
+        const content = fs.readFileSync(path.join(tmpExtract, rel), 'utf8').toLowerCase();
+        assert.ok(!content.includes('vercel-analytics.js'), `Packaged ${rel} leaked vercel-analytics.js reference`);
+        assert.ok(!content.includes('_vercel/insights'), `Packaged ${rel} leaked _vercel/insights reference`);
+      }
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  console.log(`PASS: Vercel Web Analytics runtime gate (${blockedCases.length} blocked + 3 allowed + idempotency), CSP/privacy checks, and tracking-free dpad ZIP stripping validated`);
 }
 
 // Wave 6 unit tests: combat tech lockout, team/event explosive self-damage, and Training reset invariants.

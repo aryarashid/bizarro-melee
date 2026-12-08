@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Package web/ into a reproducible offline ZIP archive ready for dpad.games upload."""
 from pathlib import Path
+import re
 import sys
 import zipfile
 
@@ -10,6 +11,15 @@ WEB = ROOT / "web"
 MAX_FILES = 1000
 MAX_ZIP_FILE = 200 * 1024 * 1024
 MAX_TOTAL = 500 * 1024 * 1024
+
+ANALYTICS_SCRIPT_TAG_RE = re.compile(
+    r"[ \t]*<script\b[^>]*\bsrc=[\"'](?:\.?/)?(?:vercel-analytics\.js|_vercel/insights/[^\"']*)[\"'][^>]*>\s*</script>[ \t]*\r?\n?",
+    re.IGNORECASE,
+)
+
+
+def strip_analytics_html(html: str) -> str:
+    return ANALYTICS_SCRIPT_TAG_RE.sub("", html)
 
 
 def runtime_files() -> list[str]:
@@ -27,7 +37,7 @@ def runtime_files() -> list[str]:
             for path in base.rglob("*")
             if path.is_file() and not path.name.startswith(".")
         )
-    return names
+    return [name for name in names if not name.endswith("vercel-analytics.js") and "_vercel/insights" not in name]
 
 
 def main() -> None:
@@ -40,7 +50,22 @@ def main() -> None:
     total = 0
     with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         for rel in files:
+            assert not rel.endswith("vercel-analytics.js") and "_vercel/insights" not in rel, (
+                f"Analytics file must not be packaged: {rel}"
+            )
             data = (WEB / rel).read_bytes()
+            if rel.endswith(".html"):
+                cleaned = strip_analytics_html(data.decode("utf-8"))
+                lower = cleaned.lower()
+                assert "vercel-analytics.js" not in lower and "_vercel/insights" not in lower, (
+                    f"Analytics script reference leaked into packaged {rel}"
+                )
+                data = cleaned.encode("utf-8")
+            elif rel.endswith(".js"):
+                lower = data.decode("utf-8", errors="ignore").lower()
+                assert "vercel-analytics.js" not in lower and "_vercel/insights" not in lower, (
+                    f"Analytics script reference leaked into packaged {rel}"
+                )
             assert len(data) <= MAX_ZIP_FILE, f"File exceeds 200MB: {rel}"
             total += len(data)
             info = zipfile.ZipInfo(rel, date_time=(2026, 1, 1, 0, 0, 0))
