@@ -4137,7 +4137,15 @@ async function runBrowserProof() {
               // Two frames: one for the HUD to show the new percent, one for a refit to land.
               return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => {
                 const names = [...document.querySelectorAll('#hud-fighters .hud-card-name')];
-                const cards = [...document.querySelectorAll('#hud-fighters .hud-card')].map((c) => c.getBoundingClientRect());
+                // Measure where each card rests. The 0% -> 999% jump starts the hit-shake, which jiggles a
+                // card by up to ~17px for a few frames; on a slow runner it is still mid-shake here.
+                const cards = [...document.querySelectorAll('#hud-fighters .hud-card')].map((c) => {
+                  const shake = c.style.transform;
+                  c.style.transform = '';
+                  const r = c.getBoundingClientRect();
+                  c.style.transform = shake;
+                  return r;
+                });
                 done({
                   cut: names.map((n) => ({ text: n.textContent, px: n.scrollWidth - n.clientWidth })).filter((n) => n.px > 1),
                   offscreen: cards.filter((c) => c.left < -1 || c.right > innerWidth + 1).length,
