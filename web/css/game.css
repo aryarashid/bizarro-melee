@@ -167,6 +167,7 @@ html, body {
   width: min(640px, 96vw);
   max-height: 92vh;
   overflow-y: auto;
+  touch-action: pan-y;
   background: linear-gradient(160deg, rgba(20, 16, 46, 0.9), rgba(11, 9, 28, 0.92));
   border: 2px solid rgba(124, 232, 255, 0.36);
   border-radius: 20px;
@@ -187,6 +188,22 @@ html, body {
   font-weight: 800;
   letter-spacing: 0.12em;
   margin-bottom: 10px;
+}
+.brand-badge-link,
+.inline-ext-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.brand-badge-link:hover,
+.inline-ext-link:hover {
+  color: #fff;
+}
+.brand-badge-link:focus-visible,
+.inline-ext-link:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .game-title {
@@ -283,6 +300,159 @@ html, body {
 }
 .title-legal-links a:focus-visible,
 .modal-legal-links a:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+  color: #fff;
+}
+
+/* WEB-ONLY RELEASE CTA & MORE GAMES CROSS-PROMO */
+.title-more-games {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(124, 232, 255, 0.22);
+  text-align: left;
+}
+.title-release-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: rgba(24, 22, 56, 0.86);
+  border: 1px solid rgba(124, 232, 255, 0.3);
+}
+.release-bar-copy {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #c8d2f0;
+}
+.release-cta-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(56, 245, 255, 0.16);
+  border: 1px solid rgba(124, 232, 255, 0.55);
+  color: #c7fcff;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  text-decoration: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.release-cta-link:hover {
+  background: rgba(56, 245, 255, 0.28);
+  color: #fff;
+  border-color: var(--accent);
+}
+.release-cta-link:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+  color: #fff;
+}
+.more-games-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 8px;
+}
+.more-games-title {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+.more-games-studio {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #9df7ff;
+  text-decoration: none;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+.more-games-studio:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+.more-games-studio:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+  color: #fff;
+}
+.more-games-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.more-game-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(18, 16, 42, 0.88);
+  border: 1px solid rgba(124, 232, 255, 0.22);
+  min-width: 0;
+}
+.more-game-card-wide {
+  grid-column: 1 / -1;
+}
+.more-game-name {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.more-game-desc {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: #b8c3e6;
+  overflow-wrap: anywhere;
+}
+.more-game-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+.more-game-links a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(56, 245, 255, 0.12);
+  border: 1px solid rgba(124, 232, 255, 0.36);
+  color: #9df7ff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-decoration: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.more-game-links a:hover {
+  background: rgba(56, 245, 255, 0.24);
+  border-color: var(--accent);
+  color: #fff;
+}
+.more-game-links a:focus-visible {
   outline: 3px solid var(--gold);
   outline-offset: 2px;
   color: #fff;
@@ -1807,6 +1977,8 @@ body[data-mode="training"] .hud-tech-feed {
   .title-actions .btn-lg { padding: 10px 12px; font-size: 0.88rem; }
   .title-footer-actions { gap: 6px; }
   .title-footer-actions .btn-sm { padding: 6px 9px; font-size: 0.72rem; }
+  .more-games-grid { grid-template-columns: minmax(0, 1fr); }
+  .title-release-bar { justify-content: center; text-align: center; }
   .setting-row:not(.setting-check) { flex-direction: column; align-items: stretch; gap: 8px; }
   .setting-row select,
   .setting-row input[type="range"] { width: 100%; }
@@ -2561,6 +2733,9 @@ body[data-touch-ui="1"][data-mode="training"] .hud-tech-feed {
   .title-footer-actions .btn-sm,
   .title-legal-links a,
   .modal-legal-links a,
+  .release-cta-link,
+  .more-games-studio,
+  .more-game-links a,
   .pause-actions .btn,
   .modal-head .btn-sm,
   .board-tabs .btn-sm,
@@ -2673,6 +2848,8 @@ body[data-touch-ui="1"][data-mode="training"] .hud-tech-feed {
   .tech-pill,
   .touch-stick-base,
   .brand-badge,
+  .title-release-bar,
+  .more-game-card,
   .player-pill,
   .note-box,
   .controls-box,
@@ -2705,6 +2882,13 @@ body[data-touch-ui="1"][data-mode="training"] .hud-tech-feed {
     color: ButtonText !important;
     border-color: ButtonBorder !important;
     box-shadow: none !important;
+  }
+  .release-cta-link,
+  .more-game-links a {
+    background-image: none !important;
+    background-color: Canvas !important;
+    color: LinkText !important;
+    border: 1px solid LinkText !important;
   }
   .btn:disabled {
     background-color: ButtonFace !important;

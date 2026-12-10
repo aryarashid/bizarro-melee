@@ -16,10 +16,42 @@ ANALYTICS_SCRIPT_TAG_RE = re.compile(
     r"[ \t]*<script\b[^>]*\bsrc=[\"'](?:\.?/)?(?:vercel-analytics\.js|_vercel/insights/[^\"']*)[\"'][^>]*>\s*</script>[ \t]*\r?\n?",
     re.IGNORECASE,
 )
+WEB_ONLY_BLOCK_RE = re.compile(
+    r"[ \t]*<!--\s*WEB-ONLY:START\s*-->[\s\S]*?<!--\s*WEB-ONLY:END\s*-->[ \t]*\r?\n?",
+    re.IGNORECASE,
+)
+WEB_ONLY_LINK_RE = re.compile(
+    r"<a\b[^>]*\bdata-web-only-link\b[^>]*>(.*?)</a>",
+    re.IGNORECASE | re.DOTALL,
+)
+
+FORBIDDEN_DPAD_HTML_TOKENS = (
+    "vercel-analytics.js",
+    "_vercel/insights",
+    "web-only:start",
+    "web-only:end",
+    "data-web-only-link",
+    "cross-bizarro",
+    "cross_bizarro",
+    "releases/latest",
+    "apps.apple.com",
+    "play.google.com",
+    "stellar-nexus-game.vercel.app",
+    "rubix-labs-hq.github.io/rent-ruckus",
+    "aryarashid.github.io/perihelion-site",
+    "stratus-game.vercel.app",
+    "all-clankers-must-die.vercel.app",
+    "www.rubixlabs.org",
+    'href="https://dpad.games',
+    "href='https://dpad.games",
+)
 
 
-def strip_analytics_html(html: str) -> str:
-    return ANALYTICS_SCRIPT_TAG_RE.sub("", html)
+def strip_web_only_html(html: str) -> str:
+    cleaned = ANALYTICS_SCRIPT_TAG_RE.sub("", html)
+    cleaned = WEB_ONLY_BLOCK_RE.sub("", cleaned)
+    cleaned = WEB_ONLY_LINK_RE.sub(r"\1", cleaned)
+    return cleaned
 
 
 def runtime_files() -> list[str]:
@@ -55,11 +87,12 @@ def main() -> None:
             )
             data = (WEB / rel).read_bytes()
             if rel.endswith(".html"):
-                cleaned = strip_analytics_html(data.decode("utf-8"))
+                cleaned = strip_web_only_html(data.decode("utf-8"))
                 lower = cleaned.lower()
-                assert "vercel-analytics.js" not in lower and "_vercel/insights" not in lower, (
-                    f"Analytics script reference leaked into packaged {rel}"
-                )
+                for token in FORBIDDEN_DPAD_HTML_TOKENS:
+                    assert token not in lower, (
+                        f"Web-only reference ({token}) leaked into packaged {rel}"
+                    )
                 data = cleaned.encode("utf-8")
             elif rel.endswith(".js"):
                 lower = data.decode("utf-8", errors="ignore").lower()

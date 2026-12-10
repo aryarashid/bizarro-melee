@@ -1291,6 +1291,7 @@ async function runUnitTests() {
   await runWave6UnitTests();
   await runSiteMetadataAndSecurityUnitTests();
   await runVercelAnalyticsUnitTests();
+  await runMoreGamesCrossPromoUnitTests();
   // Last, so the existing save tests keep their timing (the bridge's save timer is unref'd in Node).
   await runLateCloudLoadUnitTests();
   await runStarKoEndUnitTests();
@@ -1548,6 +1549,111 @@ async function runVercelAnalyticsUnitTests() {
   }
 
   console.log(`PASS: Vercel Web Analytics runtime gate (${blockedCases.length} blocked + 3 allowed + idempotency), CSP/privacy checks, and tracking-free dpad ZIP stripping validated`);
+}
+
+async function runMoreGamesCrossPromoUnitTests() {
+  const webDir = path.join(ROOT, 'web');
+  const indexHtml = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
+  const sitemapXml = fs.readFileSync(path.join(webDir, 'sitemap.xml'), 'utf8');
+
+  const expectedCrossPromoUrls = [
+    'https://github.com/aryarashid/bizarro-melee/releases/latest',
+    'https://www.rubixlabs.org/',
+    'https://dpad.games/',
+    'https://stellar-nexus-game.vercel.app/',
+    'https://apps.apple.com/us/app/id6757282329?pt=127784283&ct=cross-bizarro&mt=8',
+    'https://play.google.com/store/apps/details?id=com.aryarashid.stellarnexus&utm_source=cross_bizarro&utm_medium=web&utm_campaign=more_games',
+    'https://rubix-labs-hq.github.io/rent-ruckus/',
+    'https://apps.apple.com/us/app/id6838391936?pt=127784283&ct=cross-bizarro&mt=8',
+    'https://play.google.com/store/apps/details?id=app.rentruckus.game&utm_source=cross_bizarro&utm_medium=web&utm_campaign=more_games',
+    'https://aryarashid.github.io/perihelion-site/',
+    'https://apps.apple.com/us/app/id6838392790?pt=127784283&ct=cross-bizarro&mt=8',
+    'https://play.google.com/store/apps/details?id=games.perihelion.app&utm_source=cross_bizarro&utm_medium=web&utm_campaign=more_games',
+    'https://stratus-game.vercel.app/',
+    'https://apps.apple.com/us/app/id6840867894?pt=127784283&ct=cross-bizarro&mt=8',
+    'https://play.google.com/store/apps/details?id=games.stratus.app&utm_source=cross_bizarro&utm_medium=web&utm_campaign=more_games',
+    'https://all-clankers-must-die.vercel.app/',
+  ];
+
+  // Decode &amp; in HTML href attributes when checking exact target URLs.
+  const hrefMatches = [...indexHtml.matchAll(/<a\b([^>]*)href="([^"]+)"([^>]*)>/gi)];
+  const decodedHrefs = new Set(hrefMatches.map((m) => m[2].replaceAll('&amp;', '&')));
+  for (const url of expectedCrossPromoUrls) {
+    assert.ok(decodedHrefs.has(url), `web/index.html missing required cross-promo/CTA link: ${url}`);
+  }
+  for (const m of hrefMatches) {
+    const attrs = `${m[1]} ${m[3]}`;
+    if (/target="_blank"/i.test(attrs)) {
+      assert.match(attrs, /rel="[^"]*\bnoopener\b[^"]*\bnoreferrer\b[^"]*"/i,
+        `External link ${m[2]} with target="_blank" must set rel="noopener noreferrer"`);
+    }
+  }
+
+  // Verify More Games heading, Release CTA copy, and guardrails (no forbidden links or em dashes in promo block).
+  assert.ok(indexHtml.includes('More Games from Rubix Labs'), 'web/index.html missing "More Games from Rubix Labs" heading');
+  assert.ok(indexHtml.includes('Download Latest Release'), 'web/index.html missing "Download Latest Release" CTA');
+  const webOnlyBlock = indexHtml.match(/<!--\s*WEB-ONLY:START\s*-->([\s\S]*?)<!--\s*WEB-ONLY:END\s*-->/i);
+  assert.ok(webOnlyBlock, 'web/index.html missing WEB-ONLY marker block around More Games section');
+  assert.ok(!webOnlyBlock[1].includes('\u2014') && !/&mdash;/i.test(webOnlyBlock[1]),
+    'More Games copy must not contain em dashes');
+  assert.ok(!/github\.com\/[^"'\s]*all-clankers/i.test(indexHtml),
+    'web/index.html must not link private All Clankers Must Die GitHub repo/releases');
+  assert.ok(!/catalyst/i.test(webOnlyBlock[1]),
+    'web/index.html must not link Catalyst CA');
+
+  // Secondary HTML pages also make dpad.games clickable via data-web-only-link.
+  for (const page of ['support.html', 'privacy.html', 'terms.html']) {
+    const html = fs.readFileSync(path.join(webDir, page), 'utf8');
+    assert.match(html, /<a\b[^>]*href="https:\/\/dpad\.games\/"[^>]*data-web-only-link[^>]*>dpad\.games<\/a>/i,
+      `web/${page} must include clickable data-web-only-link for https://dpad.games/`);
+  }
+
+  // sitemap.xml lastmod updated for landing page.
+  assert.match(
+    sitemapXml,
+    /<url>\s*<loc>https:\/\/bizarro-melee\.vercel\.app\/<\/loc>\s*<lastmod>2026-12-10<\/lastmod>\s*<\/url>/,
+    'web/sitemap.xml must update landing page <lastmod> to 2026-12-10'
+  );
+
+  // Verify dpad ZIP build strips WEB-ONLY blocks and unwraps data-web-only-link anchors cleanly.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bizarro-more-games-zip-'));
+  const tmpZip = path.join(tmpDir, 'bizarro-melee-dpad.zip');
+  const tmpExtract = path.join(tmpDir, 'out');
+  try {
+    cp.execFileSync('python3', [path.join(ROOT, 'scripts', 'build-dpad.py'), tmpZip], { stdio: 'pipe' });
+    fs.mkdirSync(tmpExtract, { recursive: true });
+    cp.execFileSync('unzip', ['-q', tmpZip, '-d', tmpExtract]);
+    const forbiddenTokens = [
+      'web-only:start',
+      'web-only:end',
+      'data-web-only-link',
+      'more-games',
+      'cross-bizarro',
+      'cross_bizarro',
+      'releases/latest',
+      'apps.apple.com',
+      'play.google.com',
+      'stellar-nexus-game.vercel.app',
+      'rubix-labs-hq.github.io/rent-ruckus',
+      'aryarashid.github.io/perihelion-site',
+      'stratus-game.vercel.app',
+      'all-clankers-must-die.vercel.app',
+      'www.rubixlabs.org',
+      'href="https://dpad.games',
+    ];
+    for (const rel of ['index.html', 'support.html', 'privacy.html', 'terms.html']) {
+      const html = fs.readFileSync(path.join(tmpExtract, rel), 'utf8');
+      const lower = html.toLowerCase();
+      for (const tok of forbiddenTokens) {
+        assert.ok(!lower.includes(tok), `dpad ZIP ${rel} leaked web-only token: ${tok}`);
+      }
+      assert.ok(html.includes('dpad.games'), `dpad ZIP ${rel} must retain plain dpad.games label text`);
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  console.log(`PASS: More Games cross-promo (${expectedCrossPromoUrls.length} URLs, UTM/Apple tokens, sitemap lastmod, and clean dpad ZIP stripping) validated`);
 }
 
 // Wave 6 unit tests: combat tech lockout, team/event explosive self-damage, and Training reset invariants.
@@ -6866,6 +6972,167 @@ async function runBrowserProof() {
       await scrollResetCtx.ctx.close();
 
       console.log(`PASS: B12-B14 live QA WCAG 2.1 AA, ARIA 1.2 roles, modal scroll reset & touch-target regressions verified (<main> landmark, 0 generic div[aria-label], modal scrollTop reset, 7/7 visible touch SC 2.5.3 token labels, real ArrowDown scroll + Enter no-op + idle-pad focus on Bio/Results, hybrid + mobile >=44px controls, HUD buttons >= ${Math.min(...hudBtnContrasts.map((c) => Math.min(c.dark, c.bright)))}:1 dark & bright)`);
+    }
+
+    // B15. Public web build (web/) More Games cross-promo, Latest Release CTA, dpad.games link,
+    //      200% zoom, mobile >= 44px touch targets, WCAG AA contrast, zero external requests, and intact HUD.
+    {
+      const webRoot = path.join(ROOT, 'web');
+      const webServer = http.createServer((req, res) => {
+        let pathname = new URL(req.url, 'http://127.0.0.1').pathname;
+        if (pathname === '/') pathname = '/index.html';
+        const file = path.join(webRoot, decodeURIComponent(pathname));
+        if (!file.startsWith(webRoot + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+          res.writeHead(404);
+          res.end('not found');
+          return;
+        }
+        const ext = path.extname(file).toLowerCase();
+        const mime = {
+          '.html': 'text/html; charset=utf-8',
+          '.js': 'application/javascript; charset=utf-8',
+          '.css': 'text/css; charset=utf-8',
+          '.svg': 'image/svg+xml',
+          '.json': 'application/json',
+          '.webmanifest': 'application/manifest+json',
+          '.ico': 'image/x-icon',
+          '.png': 'image/png',
+          '.glb': 'model/gltf-binary',
+        }[ext] || 'application/octet-stream';
+        res.setHeader('Content-Type', mime);
+        res.end(fs.readFileSync(file));
+      });
+      const webUrl = await listen(webServer);
+      const webExtReqs = [];
+      try {
+        // Desktop 1280x720 + 200% text scaling + Quick Fight HUD isolation
+        const wDeskCtx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+        const wDeskPage = await wDeskCtx.newPage();
+        wDeskPage.on('pageerror', (e) => errors.push(`web pageerror: ${e.message}`));
+        wDeskPage.on('console', (msg) => { if (msg.type() === 'error') errors.push(`web console.error: ${msg.text()}`); });
+        wDeskPage.on('request', (req) => {
+          const u = req.url();
+          if (!u.startsWith(webUrl) && !u.startsWith('data:') && !u.startsWith('blob:')) webExtReqs.push(u);
+        });
+        await wDeskPage.goto(`${webUrl}/`, { waitUntil: 'domcontentloaded' });
+        await wDeskPage.waitForFunction(() => Boolean(window.__BIZARRO_MELEE__), null, { timeout: 15000 });
+        await wDeskPage.waitForTimeout(250);
+
+        const deskCheck = await wDeskPage.evaluate(() => {
+          const card = document.querySelector('.title-card');
+          const more = document.getElementById('more-games');
+          const links = [...document.querySelectorAll('#screen-title a[href^="https://"]')].map((a) => ({
+            href: a.href,
+            target: a.target,
+            rel: a.rel,
+            text: a.textContent.trim(),
+          }));
+          const parse = (s) => {
+            const m = s.match(/rgba?\(([^)]+)\)/);
+            if (!m) return [0, 0, 0, 1];
+            const p = m[1].split(/[,\s/]+/).filter(Boolean).map(Number);
+            return [p[0], p[1], p[2], p.length >= 4 ? p[3] : 1];
+          };
+          const blend = (fg, bg) => [
+            fg[0] * fg[3] + bg[0] * (1 - fg[3]),
+            fg[1] * fg[3] + bg[1] * (1 - fg[3]),
+            fg[2] * fg[3] + bg[2] * (1 - fg[3]),
+          ];
+          const lum = ([r, g, b]) => {
+            const f = (c) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+            return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+          };
+          const ratio = (a, b) => {
+            const l1 = lum(a), l2 = lum(b);
+            return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+          };
+          const cardBg = blend(parse(getComputedStyle(document.querySelector('.more-game-card')).backgroundColor), [11, 8, 27]);
+          const contrasts = [
+            '.release-cta-link',
+            '.more-games-studio',
+            '.more-game-name',
+            '.more-game-desc',
+            '.more-game-links a',
+          ].map((sel) => {
+            const el = document.querySelector(sel);
+            const st = getComputedStyle(el);
+            const bg = blend(parse(st.backgroundColor), cardBg);
+            return { sel, ratio: ratio(parse(st.color), bg) };
+          });
+          return {
+            hasMoreGames: Boolean(more && !more.hidden),
+            overflowPx: card.scrollWidth - card.clientWidth,
+            quickFightVisible: document.getElementById('btn-quick-fight').getBoundingClientRect().bottom <= 720,
+            links,
+            contrasts,
+          };
+        });
+        assert.equal(deskCheck.hasMoreGames, true, 'Web landing page must display #more-games');
+        assert.ok(deskCheck.overflowPx <= 1, `Web title card overflowed horizontally on 1280x720: ${deskCheck.overflowPx}px`);
+        assert.equal(deskCheck.quickFightVisible, true, 'Quick Fight CTA must stay above the fold on 1280x720');
+        assert.equal(deskCheck.links.length, 16, `Expected 16 external links on web title screen, got ${deskCheck.links.length}`);
+        assert.ok(deskCheck.links.every((l) => l.target === '_blank' && l.rel.includes('noopener') && l.rel.includes('noreferrer')),
+          `All external title links must use target="_blank" rel="noopener noreferrer": ${JSON.stringify(deskCheck.links)}`);
+        assert.ok(deskCheck.contrasts.every((c) => c.ratio >= 4.5),
+          `More Games element failed WCAG AA contrast (<4.5:1): ${JSON.stringify(deskCheck.contrasts)}`);
+
+        // 200% text scaling on web build must not overflow .title-card horizontally
+        await wDeskPage.addStyleTag({ content: 'html { font-size: 32px !important; }' });
+        await wDeskPage.waitForTimeout(100);
+        const web200Overflow = await wDeskPage.evaluate(() => {
+          const card = document.querySelector('.title-card');
+          return card.scrollWidth - card.clientWidth;
+        });
+        assert.ok(web200Overflow <= 1, `Web title card overflowed at 200% text scaling: ${web200Overflow}px`);
+
+        // Launching Quick Fight hides #screen-title (and #more-games) and keeps HUD layout untouched
+        await wDeskPage.click('#btn-quick-fight');
+        await wDeskPage.waitForSelector('#screen-hud:not([hidden])');
+        await wDeskPage.waitForTimeout(200);
+        const hudAfterLaunch = await wDeskPage.evaluate(() => ({
+          titleHidden: document.getElementById('screen-title').hidden,
+          hudVisible: !document.getElementById('screen-hud').hidden,
+          hudCards: document.querySelectorAll('#hud-fighters .hud-card').length,
+        }));
+        assert.equal(hudAfterLaunch.titleHidden, true, 'Title screen & More Games must hide when Quick Fight starts');
+        assert.equal(hudAfterLaunch.hudVisible, true, 'Match HUD must show when Quick Fight starts');
+        assert.equal(hudAfterLaunch.hudCards, 2, `Expected 2 HUD fighter cards in Quick Fight, got ${hudAfterLaunch.hudCards}`);
+        await wDeskCtx.close();
+
+        // Mobile 390x844 touch: zero horizontal overflow and >= 44px touch targets in #more-games
+        const wMobCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+        const wMobPage = await wMobCtx.newPage();
+        wMobPage.on('pageerror', (e) => errors.push(`web mob pageerror: ${e.message}`));
+        wMobPage.on('console', (msg) => { if (msg.type() === 'error') errors.push(`web mob console.error: ${msg.text()}`); });
+        wMobPage.on('request', (req) => {
+          const u = req.url();
+          if (!u.startsWith(webUrl) && !u.startsWith('data:') && !u.startsWith('blob:')) webExtReqs.push(u);
+        });
+        await wMobPage.goto(`${webUrl}/`, { waitUntil: 'domcontentloaded' });
+        await wMobPage.waitForFunction(() => Boolean(window.__BIZARRO_MELEE__), null, { timeout: 15000 });
+        await wMobPage.waitForTimeout(200);
+        const mobCheck = await wMobPage.evaluate(() => {
+          const card = document.querySelector('.title-card');
+          const promoLinks = [...document.querySelectorAll('#more-games a')].map((a) => ({
+            text: a.textContent.trim(),
+            h: Math.round(a.getBoundingClientRect().height),
+          }));
+          return {
+            overflowPx: card.scrollWidth - card.clientWidth,
+            smallLinks: promoLinks.filter((l) => l.h < 44),
+            totalLinks: promoLinks.length,
+          };
+        });
+        assert.ok(mobCheck.overflowPx <= 1, `Web mobile title card overflowed horizontally: ${mobCheck.overflowPx}px`);
+        assert.equal(mobCheck.totalLinks, 15, `Expected 15 links inside #more-games, got ${mobCheck.totalLinks}`);
+        assert.deepEqual(mobCheck.smallLinks, [], `Mobile #more-games links under 44px: ${JSON.stringify(mobCheck.smallLinks)}`);
+        await wMobCtx.close();
+
+        assert.deepEqual(webExtReqs, [], `Web build made unexpected external requests on initial load: ${webExtReqs.join(', ')}`);
+        console.log(`PASS: B15 web landing More Games cross-promo verified (16 external links, 0px overflow at 1280x720 / 200% zoom / 390x844, 15/15 >=44px mobile targets, WCAG AA >= ${Math.min(...deskCheck.contrasts.map((c) => c.ratio))}:1, HUD untouched, 0 external requests)`);
+      } finally {
+        webServer.close();
+      }
     }
 
     assert.equal(externalRequests.length, 0, `Unexpected external network requests: ${externalRequests.join(', ')}`);
